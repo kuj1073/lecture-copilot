@@ -12,6 +12,43 @@
 - 녹음을 중지하면 마지막으로 입력된 음성까지 처리하고 기록에 반영한다
 - 녹음 중/음성 처리 중/중지/오류 상태를 화면에 표시할 수 있게 상태값을 넘긴다
 
+## 구성
+
+- `src/recorder.js` — `requestMicrophoneAccess`, `Recorder`: 마이크 접근과 녹음 캡처
+- `src/resample.js` — `resampleTo16kMono`: Vosk가 요구하는 16kHz mono로 변환
+- `src/status.js` — `RecordingStatus`, `StatusEmitter`: 녹음 상태값 정의
+- `src/vosk-worker.js` — `loadVoskModel`, `createRecognizer`: Vosk 모델 로드와 인식기 생성
+- `src/utterance-queue.js` — `UtteranceQueue`: 인식 결과를 발화 단위로 모음
+- `src/live-pipeline.js` — `LivePipeline`: 오디오를 인식기에 연결하고 상태 전환·오류 처리를 담당
+- `src/data-sync.js` — `sendUtterance`, `sendUtterances`: 발화를 [`data/`](../data/) API로 전송
+- `src/adapter.js` — `createStt`: 위 모듈을 묶어 `frontend/src/services/mock.js`의 `createMockStt`와 같은 인터페이스(`start()`/`stop()`)로 제공
+
+## 사용법
+
+```js
+import { createStt } from './src/index.js';
+
+const stt = createStt({ onStatus, onUtterance, onPending, getPageAt, getElapsed });
+
+await stt.start();
+// ...
+await stt.stop();
+```
+
+`frontend/src/services/index.js`에서 `createMockStt` 대신 `createStt`를 쓰면 실제 STT로 교체된다.
+
+## 모델
+
+한국어 Vosk 소형 모델(`model.tar.gz`)이 필요하다. `test/` 폴더 기준 상대경로로 불러오므로, 테스트 페이지를 열기 전에 `test/model.tar.gz`로 받아둘 것(용량이 커서 저장소에는 포함하지 않음, `.gitignore`에서 제외됨). 실제 프론트엔드에 붙일 때는 `src/adapter.js`의 `MODEL_URL`을 그 서비스 환경에 맞는 경로로 바꿔야 한다.
+
+## 테스트
+
+정적 서버로 열어야 한다(`file://`로 직접 열면 모듈 import가 막힌다). 예: `npx serve .`
+
+- `test/model-load-test.html` — 모델 로드만 단독 확인
+- `test/live-pipeline-test.html` — 녹음 -> 인식 -> 발화 큐까지 수동 확인
+- `test/integration-test.html` — 녹음부터 data API 전송까지 전체 확인(백엔드 서버 실행 필요)
+
 ## 연결
 
 - 발화 기록(텍스트 + 시간)은 [`data/`](../data/)로 넘겨 페이지와 연결한다
