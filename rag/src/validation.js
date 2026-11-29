@@ -28,6 +28,9 @@ function sameLecture(record, lectureId) {
 
 export function normalizePages(pages, lectureId) {
   if (!Array.isArray(pages)) throw new TypeError('pages는 배열이어야 합니다.');
+  if (pages.length > 500 || pages.reduce((sum, item) => sum + (item?.text?.length ?? 0), 0) > 2000000) {
+    throw new Error('자료는 500페이지, 전체 200만 자 이하여야 합니다.');
+  }
   const seen = new Set();
   return pages.map((item) => {
     sameLecture(item, lectureId);

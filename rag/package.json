@@ -1,10 +1,13 @@
 {
   "name": "lecture-copilot-rag",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
+  "engines": { "node": ">=24" },
   "scripts": {
     "test": "node --test test/*.test.js",
-    "demo": "node demo.js"
+    "demo": "node demo.js",
+    "start": "node --env-file-if-exists=.env server.js",
+    "test:live": "node --env-file-if-exists=.env live-smoke.js"
   }
 }

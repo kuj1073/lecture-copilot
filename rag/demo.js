@@ -30,3 +30,10 @@ console.log('최근 설명:', JSON.stringify(lecture.search('방금 예시 다�
 console.log('근거 없는 질문:', JSON.stringify(lecture.search('양자역학을 알려줘', {
   askedAtMs: 8500,
 }), null, 2));
+
+console.log('원문 기반 답변:', JSON.stringify(await lecture.ask('FCFS가 뭐야?', {
+  askedAtMs: 8500, currentPage: 2,
+}), null, 2));
+console.log('후속 질문:', JSON.stringify(await lecture.ask('그럼 단점은?', {
+  askedAtMs: 9000, currentPage: 2,
+}), null, 2));
