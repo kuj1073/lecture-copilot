@@ -3,13 +3,12 @@
 <head>
   <meta charset="utf-8" />
   <title>STT -> data API 통합 테스트</title>
-  <script src="https://cdn.jsdelivr.net/npm/vosk-browser@0.0.8/dist/vosk.js"></script>
 </head>
 <body>
   <p>백엔드: <input id="apiUrl" value="http://127.0.0.1:8000" size="30" /></p>
   <p>강의 ID: <input id="lectureId" value="stt-integration-test" /></p>
-  <p>상태: <span id="status">모델 로딩 중...</span></p>
-  <button id="start" disabled>녹음 시작</button>
+  <p>상태: <span id="status">대기 중</span></p>
+  <button id="start">녹음 시작</button>
   <button id="stop" disabled>녹음 중지</button>
   <button id="send" disabled>발화 전송</button>
   <ul id="utterances"></ul>
@@ -17,10 +16,7 @@
   <ul id="sendResults"></ul>
 
   <script type="module">
-    import {
-      loadVoskModel, createRecognizer, UtteranceQueue, LivePipeline,
-      requestMicrophoneAccess, sendUtterances
-    } from '../src/index.js';
+    import { createStt, sendUtterances } from '../src/index.js';
 
     const statusEl = document.getElementById('status');
     const startBtn = document.getElementById('start');
@@ -31,13 +27,14 @@
     const apiUrlEl = document.getElementById('apiUrl');
     const lectureIdEl = document.getElementById('lectureId');
 
-    let lastUtterances = [];
+    let recordingStartedAt = null;
+    let collectedUtterances = [];
 
-    function renderUtterances(utterances) {
+    function renderUtterances() {
       listEl.innerHTML = '';
-      for (const utterance of utterances) {
+      for (const utterance of collectedUtterances) {
         const li = document.createElement('li');
-        li.textContent = `[${utterance.start}~${utterance.end}] ${utterance.text}`;
+        li.textContent = `[${utterance.startMs}~${utterance.endMs}ms] ${utterance.text}`;
         listEl.appendChild(li);
       }
     }
@@ -60,51 +57,53 @@
       }
     }
 
-    async function main() {
-      const model = await loadVoskModel(new URL('model.tar.gz', window.location.href).href);
-      const recognizer = createRecognizer(model);
-      const utteranceQueue = new UtteranceQueue();
-      const statusEmitter = { set: (status) => { statusEl.textContent = status; } };
-      const pipeline = new LivePipeline(recognizer, statusEmitter, utteranceQueue);
+    const stt = createStt({
+      getElapsed: () => (recordingStartedAt ? Date.now() - recordingStartedAt : 0),
+      getPageAt: () => null, // 이 테스트 페이지에는 강의자료 뷰어가 없어 페이지 연결은 생략
+      onPending: (n) => { sendBtn.disabled = n > 0 || collectedUtterances.length === 0; },
+      onStatus: (status) => { statusEl.textContent = status; },
+      onUtterance: (u) => {
+        collectedUtterances.push({ text: u.text, start: u.startMs / 1000, end: u.endMs / 1000 });
+        renderUtterances();
+      },
+    });
 
-      statusEl.textContent = '모델 로드 완료 - 녹음 시작 가능';
-      startBtn.disabled = false;
-
-      startBtn.addEventListener('click', async () => {
-        const stream = await requestMicrophoneAccess();
-        pipeline.start(stream);
-        startBtn.disabled = true;
+    startBtn.addEventListener('click', async () => {
+      collectedUtterances = [];
+      renderUtterances();
+      startBtn.disabled = true;
+      sendBtn.disabled = true;
+      try {
+        recordingStartedAt = Date.now();
+        await stt.start();
         stopBtn.disabled = false;
-        sendBtn.disabled = true;
-      });
-
-      stopBtn.addEventListener('click', async () => {
-        lastUtterances = await pipeline.stop();
-        renderUtterances(lastUtterances);
+      } catch (error) {
+        statusEl.textContent = '오류: ' + error.message;
+        console.error(error);
         startBtn.disabled = false;
-        stopBtn.disabled = true;
-        sendBtn.disabled = lastUtterances.length === 0;
-      });
+      }
+    });
 
-      sendBtn.addEventListener('click', async () => {
-        const apiUrl = apiUrlEl.value;
-        const lectureId = lectureIdEl.value;
-        sendBtn.disabled = true;
-        try {
-          await ensureLecture(apiUrl, lectureId);
-          const results = await sendUtterances(lectureId, lastUtterances, apiUrl);
-          renderSendResults(results);
-        } catch (error) {
-          statusEl.textContent = '전송 오류: ' + error.message;
-        } finally {
-          sendBtn.disabled = false;
-        }
-      });
-    }
+    stopBtn.addEventListener('click', async () => {
+      stopBtn.disabled = true;
+      await stt.stop();
+      startBtn.disabled = false;
+      sendBtn.disabled = collectedUtterances.length === 0;
+    });
 
-    main().catch((error) => {
-      statusEl.textContent = '오류: ' + error.message;
-      console.error(error);
+    sendBtn.addEventListener('click', async () => {
+      const apiUrl = apiUrlEl.value;
+      const lectureId = lectureIdEl.value;
+      sendBtn.disabled = true;
+      try {
+        await ensureLecture(apiUrl, lectureId);
+        const results = await sendUtterances(lectureId, collectedUtterances, apiUrl);
+        renderSendResults(results);
+      } catch (error) {
+        statusEl.textContent = '전송 오류: ' + error.message;
+      } finally {
+        sendBtn.disabled = false;
+      }
     });
   </script>
 </body>

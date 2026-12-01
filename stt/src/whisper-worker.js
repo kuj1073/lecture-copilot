@@ -1,12 +1,12 @@
 import { pipeline } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers/+esm';
 
+const MODEL_ID = 'Xenova/whisper-base';
+
 let transcriberPromise = null;
 
 function getTranscriber() {
   if (!transcriberPromise) {
-    transcriberPromise = pipeline('automatic-speech-recognition', 'Xenova/whisper-base', {
-      dtype: 'q8',
-    });
+    transcriberPromise = pipeline('automatic-speech-recognition', MODEL_ID, { dtype: 'q8' });
   }
   return transcriberPromise;
 }
@@ -19,13 +19,13 @@ self.onmessage = async (event) => {
       await getTranscriber();
       self.postMessage({ type: 'ready' });
     } catch (error) {
-      self.postMessage({ type: 'error', requestId: null, message: error.message });
+      self.postMessage({ type: 'error', message: error.message });
     }
     return;
   }
 
   if (type === 'transcribe') {
-    const { samples, requestId } = event.data;
+    const { samples } = event.data;
     try {
       const transcriber = await getTranscriber();
       const result = await transcriber(samples, {
@@ -35,9 +35,9 @@ self.onmessage = async (event) => {
         no_repeat_ngram_size: 3,
         repetition_penalty: 1.3,
       });
-      self.postMessage({ type: 'result', requestId, text: (result?.text || '').trim() });
+      self.postMessage({ type: 'result', text: (result?.text || '').trim() });
     } catch (error) {
-      self.postMessage({ type: 'error', requestId, message: error.message });
+      self.postMessage({ type: 'error', message: error.message });
     }
   }
 };

@@ -9,8 +9,5 @@
   "keywords": [],
   "author": "",
   "license": "MIT",
-  "type": "module",
-  "dependencies": {
-    "vosk-browser": "^0.0.8"
-  }
+  "type": "module"
 }
