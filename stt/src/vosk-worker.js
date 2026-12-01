@@ -1,4 +1,4 @@
-import { createModel } from 'vosk-browser';
+const { createModel } = window.Vosk; // vosk-browser는 UMD 빌드만 제공해 번들러 없이는 <script> 전역으로 불러와야 함
 
 const SAMPLE_RATE = 16000;
 

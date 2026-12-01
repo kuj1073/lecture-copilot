@@ -1,7 +1,11 @@
 import { RecordingStatus, StatusEmitter } from './status.js';
 
 export async function requestMicrophoneAccess() {
-  return navigator.mediaDevices.getUserMedia({ audio: true });
+  // 에코 제거/노이즈 억제/자동 볼륨조절은 통화용 기능이라 가상 오디오 케이블 같은 입력에서는
+  // 오히려 소리를 무음으로 걸러버릴 수 있어서 꺼둔다.
+  return navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+  });
 }
 
 export class Recorder {

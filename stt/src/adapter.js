@@ -3,7 +3,8 @@ import { loadVoskModel, createRecognizer } from './vosk-worker.js';
 import { UtteranceQueue } from './utterance-queue.js';
 import { LivePipeline } from './live-pipeline.js';
 
-const MODEL_URL = 'model.tar.gz';
+// 상대 경로를 그대로 넘기면 vosk-browser의 워커(blob: URL 안에서 실행됨)가 엉뚱한 경로로 풀어서 404가 남 -> 절대 URL로 변환해서 전달
+const MODEL_URL = new URL('model.tar.gz', window.location.href).href;
 
 function averageConfidence(words) {
   if (!words || !words.length) return null;

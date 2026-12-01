@@ -49,6 +49,11 @@ await stt.stop();
 - `test/live-pipeline-test.html` — 녹음 -> 인식 -> 발화 큐까지 수동 확인
 - `test/integration-test.html` — 녹음부터 data API 전송까지 전체 확인(백엔드 서버 실행 필요)
 
+## 주의
+
+- `vosk-browser`는 번들러용 UMD 빌드만 제공해 `import`로 바로 못 불러온다. `window.Vosk` 전역으로 읽으므로, 이 모듈을 쓰는 HTML에는 `<script src=".../vosk-browser@0.0.8/dist/vosk.js"></script>`를 모듈 스크립트보다 먼저 넣어야 한다(`test/live-pipeline-test.html`, `test/integration-test.html` 참고). `frontend/`에 실제 연결할 때도 `index.html`에 같은 스크립트 태그를 추가해야 한다.
+- 모델 URL은 반드시 절대 URL로 넘겨야 한다. `loadVoskModel`/`createModel`은 실제로는 Blob URL 안에서 실행되는 워커가 그 경로를 다시 fetch하는데, 상대 경로(`'model.tar.gz'`)를 주면 워커가 엉뚱한 경로로 풀어서 404가 난다. `new URL('model.tar.gz', window.location.href).href`처럼 절대 URL로 변환해서 넘길 것(`src/adapter.js`, 테스트 페이지들 참고).
+
 ## 연결
 
 - 발화 기록(텍스트 + 시간)은 [`data/`](../data/)로 넘겨 페이지와 연결한다

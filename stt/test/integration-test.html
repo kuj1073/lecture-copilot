@@ -3,12 +3,13 @@
 <head>
   <meta charset="utf-8" />
   <title>STT -> data API 통합 테스트</title>
+  <script src="https://cdn.jsdelivr.net/npm/vosk-browser@0.0.8/dist/vosk.js"></script>
 </head>
 <body>
   <p>백엔드: <input id="apiUrl" value="http://127.0.0.1:8000" size="30" /></p>
   <p>강의 ID: <input id="lectureId" value="stt-integration-test" /></p>
-  <p>상태: <span id="status">대기 중</span></p>
-  <button id="start">녹음 시작</button>
+  <p>상태: <span id="status">모델 로딩 중...</span></p>
+  <button id="start" disabled>녹음 시작</button>
   <button id="stop" disabled>녹음 중지</button>
   <button id="send" disabled>발화 전송</button>
   <ul id="utterances"></ul>
@@ -60,11 +61,14 @@
     }
 
     async function main() {
-      const model = await loadVoskModel('model.tar.gz');
+      const model = await loadVoskModel(new URL('model.tar.gz', window.location.href).href);
       const recognizer = createRecognizer(model);
       const utteranceQueue = new UtteranceQueue();
       const statusEmitter = { set: (status) => { statusEl.textContent = status; } };
       const pipeline = new LivePipeline(recognizer, statusEmitter, utteranceQueue);
+
+      statusEl.textContent = '모델 로드 완료 - 녹음 시작 가능';
+      startBtn.disabled = false;
 
       startBtn.addEventListener('click', async () => {
         const stream = await requestMicrophoneAccess();
