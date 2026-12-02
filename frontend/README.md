@@ -122,8 +122,3 @@ cd frontend && npm test     # 또는 저장소 최상위에서 node --test front
 
 data 서버는 이 환경에 FastAPI·PyMuPDF를 설치할 수 없어서, 같은 경로를 내는 대역 서버로 `data/lecture_manager.py`를 실행해 확인했다.
 실제 마이크 + Whisper는 브라우저에서 직접 확인해야 한다.
-
-  - 모델 준비 중에는 `onStatus`가 오지 않아 프론트엔드가 "모델 준비 중"을 직접 표시한다.
-- **rag (오서영)**
-  - `createFrontendRag` 대신 `createRagClient`를 직접 써서 같은 메모 id를 최신 버전으로 갱신하고, 원래 메모를 "원문 보기"로 보여준다.
-  - 저장된 강의를 다시 열어 질문하면 지난 발화를 RAG에 다시 넣는다. Gemini 모드에서는 이때 AI 메모 작업이 다시 돌 수 있다(큐 8개 제한).
