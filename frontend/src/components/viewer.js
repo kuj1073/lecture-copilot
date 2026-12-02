@@ -1,217 +1,250 @@
-// 강의자료 뷰어: PDF 불러오기, 페이지 단위 표시, 이전/다음 이동, 현재 페이지 파악.
-// PPT는 data/ 의 파서(또는 PDF 변환)가 준비되면 연결한다. 지금은 안내만 표시.
+// 강의자료 뷰어: PDF/PPTX 불러오기, 페이지 단위 표시, 이전/다음 이동, 확대·축소, 페이지 목록(썸네일).
+// 현재 열어둔 페이지가 메모·발화의 페이지 연결 기준이다.
 
-import { store, setPage, elapsedMs } from '../store.js';
-import {
-  initializeBackend,
-  uploadLectureFile,
-  syncPage
-} from '../services/integration.js';
+import { store, setPage, setDoc, isRecordingActive } from '../store.js';
 import { el } from '../util.js';
-import { DEMO_SLIDES } from '../services/mock.js';
+import { openPdf } from '../pdf.js';
+import { openMaterial, openDemoMaterial } from '../services/index.js';
 
-const PDFJS_VERSION = '4.10.38';
-const PDFJS_URL = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${PDFJS_VERSION}/build/pdf.min.mjs`;
-const PDFJS_WORKER_URL = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${PDFJS_VERSION}/build/pdf.worker.min.mjs`;
-
-let pdfjsPromise = null;
-function loadPdfjs() {
-  if (!pdfjsPromise) {
-    pdfjsPromise = import(/* @vite-ignore */ PDFJS_URL).then((lib) => {
-      lib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_URL;
-      return lib;
-    });
-  }
-  return pdfjsPromise;
-}
+const ZOOMS = [0.5, 0.67, 0.8, 1, 1.25, 1.5, 2, 3];
 
 export function mountViewer(root) {
-  let pdfDoc = null;
   let renderTask = null;
   let renderedKey = '';
+  let showThumbs = false;
+  let thumbsKey = '';
+  let scrolledTo = null;
 
-  const fileInput = el('input', { type: 'file', accept: '.pdf,.ppt,.pptx', hidden: true });
+  const fileInput = el('input', { type: 'file', accept: '.pdf,.pptx,.ppt', hidden: true });
   const fileName = el('span', { class: 'file-name' });
-  const prevBtn = el('button', { class: 'btn', title: '이전 페이지 (←)' }, '◀');
-  const nextBtn = el('button', { class: 'btn', title: '다음 페이지 (→)' }, '▶');
+  const prevBtn = el('button', { class: 'btn icon', title: '이전 페이지 (←)', 'aria-label': '이전 페이지' }, '◀');
+  const nextBtn = el('button', { class: 'btn icon', title: '다음 페이지 (→)', 'aria-label': '다음 페이지' }, '▶');
   const pageInput = el('input', { class: 'page-input', type: 'number', min: 1, 'aria-label': '페이지 번호' });
-  const pageTotal = el('span', { class: 'page-indicator' });
+  const pageTotal = el('span', { class: 'page-total' });
+  const zoomOut = el('button', { class: 'btn icon', title: '축소 (-)', 'aria-label': '축소' }, '−');
+  const zoomLabel = el('button', { class: 'btn zoom-label', title: '화면 너비에 맞춤 (0)' }, '맞춤');
+  const zoomIn = el('button', { class: 'btn icon', title: '확대 (+)', 'aria-label': '확대' }, '+');
+  const thumbsBtn = el('button', { class: 'btn', title: '페이지 목록 보기', 'aria-pressed': 'false' }, '▦ 목록');
   const openBtn = el('button', { class: 'btn' }, '자료 열기');
-  const stage = el('div', { class: 'viewer-stage' });
+  const thumbs = el('nav', { class: 'thumbs', 'aria-label': '페이지 목록', hidden: true });
+  const stage = el('div', { class: 'viewer-stage', tabindex: '-1' });
 
   const toolbar = el('div', { class: 'viewer-toolbar' },
-    el('strong', {}, '강의자료'), fileName,
+    thumbsBtn,
+    fileName,
     el('span', { class: 'spacer' }),
-    el('span', { class: 'link-basis', title: '메모·발화는 사용자가 열어둔 페이지에 연결됩니다. 교수자가 실제 설명한 페이지와 다를 수 있어요.' },
-      '연결 기준: 내가 열어둔 페이지'),
-    prevBtn, pageInput, pageTotal, nextBtn, openBtn, fileInput);
+    el('span', { class: 'link-basis', title: '메모·발화는 녹음 당시 내가 화면에 열어둔 페이지에 연결됩니다. 교수님이 실제로 설명한 페이지와 다를 수 있어요.' },
+      'ⓘ 페이지 연결 기준'),
+    el('span', { class: 'group' }, prevBtn, pageInput, pageTotal, nextBtn),
+    el('span', { class: 'group' }, zoomOut, zoomLabel, zoomIn),
+    openBtn, fileInput);
 
-  root.append(toolbar, stage);
+  root.append(toolbar, el('div', { class: 'viewer-body' }, thumbs, stage));
 
-  // ---- 이벤트 ----
+  // ---- 입력 ----
   openBtn.addEventListener('click', () => fileInput.click());
   fileInput.addEventListener('change', () => {
-    if (fileInput.files[0]) openFile(fileInput.files[0]);
+    if (fileInput.files[0]) openMaterial(fileInput.files[0]);
     fileInput.value = '';
   });
   prevBtn.addEventListener('click', () => setPage(store.get().doc.currentPage - 1));
   nextBtn.addEventListener('click', () => setPage(store.get().doc.currentPage + 1));
   pageInput.addEventListener('change', () => setPage(Number(pageInput.value) || 1));
+  zoomIn.addEventListener('click', () => stepZoom(1));
+  zoomOut.addEventListener('click', () => stepZoom(-1));
+  zoomLabel.addEventListener('click', () => setDoc({ zoom: 1 }));
+  thumbsBtn.addEventListener('click', () => {
+    showThumbs = !showThumbs;
+    thumbs.hidden = !showThumbs;
+    thumbsBtn.setAttribute('aria-pressed', String(showThumbs));
+    thumbsKey = '';
+    scrolledTo = null;
+    renderThumbs(store.get());
+  });
+
+  function stepZoom(dir) {
+    const z = store.get().doc.zoom;
+    const idx = ZOOMS.findIndex((v) => v >= z - 1e-6);
+    const next = ZOOMS[Math.min(ZOOMS.length - 1, Math.max(0, (idx === -1 ? ZOOMS.length - 1 : idx) + dir))];
+    setDoc({ zoom: next });
+  }
 
   document.addEventListener('keydown', (e) => {
-    if (!store.get().doc.kind) return;
-    if (e.target.closest('input, textarea, [contenteditable]')) return;
-    if (e.key === 'ArrowLeft' || e.key === 'PageUp') { setPage(store.get().doc.currentPage - 1); e.preventDefault(); }
-    if (e.key === 'ArrowRight' || e.key === 'PageDown') { setPage(store.get().doc.currentPage + 1); e.preventDefault(); }
+    const { doc } = store.get();
+    if (!doc.kind || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.target.closest('input, textarea, select, [contenteditable], dialog')) return;
+    const keys = {
+      ArrowLeft: () => setPage(doc.currentPage - 1), PageUp: () => setPage(doc.currentPage - 1),
+      ArrowRight: () => setPage(doc.currentPage + 1), PageDown: () => setPage(doc.currentPage + 1),
+      Home: () => setPage(1), End: () => setPage(doc.pageCount),
+      '+': () => stepZoom(1), '=': () => stepZoom(1), '-': () => stepZoom(-1), 0: () => setDoc({ zoom: 1 }),
+    };
+    if (keys[e.key]) { keys[e.key](); e.preventDefault(); }
   });
 
-  stage.addEventListener('dragover', (e) => { e.preventDefault(); stage.querySelector('.drop-zone')?.classList.add('dragover'); });
-  stage.addEventListener('dragleave', () => stage.querySelector('.drop-zone')?.classList.remove('dragover'));
+  stage.addEventListener('dragover', (e) => { e.preventDefault(); stage.classList.add('dragover'); });
+  stage.addEventListener('dragleave', () => stage.classList.remove('dragover'));
   stage.addEventListener('drop', (e) => {
     e.preventDefault();
+    stage.classList.remove('dragover');
     const file = e.dataTransfer.files[0];
-    if (file) openFile(file);
+    if (file) openMaterial(file);
   });
 
-  // 창 크기가 바뀌면 PDF 페이지를 다시 그린다
+  // 창 크기가 바뀌면 다시 그린다
   let resizeTimer;
+  let lastWidth = 0;
   new ResizeObserver(() => {
+    if (Math.abs(stage.clientWidth - lastWidth) < 4) return;
+    lastWidth = stage.clientWidth;
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => { renderedKey = ''; render(store.get()); }, 150);
   }).observe(stage);
 
-  // ---- 파일 열기 ----
-   async function openFile(file) {
-    const ext = file.name.split('.').pop().toLowerCase();
-    if (ext === 'ppt' || ext === 'pptx') {
-      showMessage('PPT 파일은 아직 지원하지 않습니다. (data/ 파서 연동 예정)\nPDF로 내보낸 뒤 열어 주세요.', true);
-      return;
-    }
-    if (ext !== 'pdf') {
-      showMessage('PDF 파일만 열 수 있습니다.', true);
-      return;
-    }
-    showMessage('자료를 불러오는 중…');
-    try {
-      const pdfjs = await loadPdfjs();
-      const data = new Uint8Array(await file.arrayBuffer());
-      pdfDoc = await pdfjs.getDocument({ data }).promise;
-      renderedKey = '';
-      await initializeBackend();
-await uploadLectureFile(file);
-
-store.update({
-  doc: {
-    kind: 'pdf',
-    name: file.name,
-    pageCount: pdfDoc.numPages,
-    currentPage: 1
-  },
-  pageHistory: []
-});
-
-setPage(1);
-
-
-console.log('PDF 업로드 및 첫 페이지 동기화 성공');
-
-    } catch (err) {
-      console.error(err);
-      pdfDoc = null;
-      showMessage(`자료를 열지 못했습니다: ${err.message}`, true);
-    }
-  }
-
- 
-  function openDemo() {
-    pdfDoc = null;
-    renderedKey = '';
-    store.update({ doc: { kind: 'demo', name: '데모 강의자료 (운영체제 5주차)', pageCount: DEMO_SLIDES.length, currentPage: 1 }, pageHistory: [] });
-    setPage(1);
-  }
-
-  function showMessage(text, isError = false) {
-    renderedKey = '';
-    stage.replaceChildren(el('div', { class: isError ? 'viewer-error' : 'empty' }, text));
-    if (isError && !store.get().doc.kind) stage.append(dropZone());
-  }
-
-  function dropZone() {
+  // ---- 그리기 ----
+  function emptyView() {
     return el('div', { class: 'drop-zone' },
-      el('div', {}, 'PDF 강의자료를 끌어다 놓거나 열어 주세요.'),
+      el('div', { class: 'drop-title' }, '강의자료(PDF·PPTX)를 끌어다 놓거나 열어 주세요'),
+      el('div', { class: 'drop-sub' }, '자료 없이 녹음만 먼저 시작해도 됩니다. 이때 메모에는 페이지가 연결되지 않아요.'),
       el('div', { class: 'actions' },
         el('button', { class: 'btn primary', onClick: () => fileInput.click() }, '자료 열기'),
-        el('button', { class: 'btn', onClick: openDemo }, '데모 자료로 시작')));
+        store.get().mode === 'demo' && el('button', { class: 'btn', onClick: openDemoMaterial }, '데모 자료로 시작')));
   }
 
-  // ---- 그리기 ----
+  function slideView(slide, pageNo, zoom) {
+    const [title = '', ...rest] = (slide?.text ?? '').split('\n').map((t) => t.trim()).filter(Boolean);
+    return el('article', { class: 'text-slide', style: `--zoom:${zoom}`, 'aria-label': `${pageNo}페이지` },
+      el('h2', {}, title || `${pageNo}페이지`),
+      rest.length ? el('ul', {}, rest.map((b) => el('li', {}, b))) : el('p', { class: 'muted' }, '(텍스트가 없는 슬라이드)'),
+      el('span', { class: 'slide-no' }, String(pageNo)));
+  }
+
+  async function renderPdfPage(doc, key) {
+    const pdf = await openPdf(doc.file);
+    const page = await pdf.getPage(doc.currentPage);
+    if (renderedKey !== key) return;
+    renderTask?.cancel();
+    const base = page.getViewport({ scale: 1 });
+    const fit = Math.max(0.3, (stage.clientWidth - 32) / base.width);
+    const css = fit * doc.zoom;
+    const dpr = window.devicePixelRatio || 1;
+    const viewport = page.getViewport({ scale: css * dpr });
+    const canvas = el('canvas', { role: 'img', 'aria-label': `${doc.currentPage}페이지` });
+    canvas.width = Math.floor(viewport.width);
+    canvas.height = Math.floor(viewport.height);
+    canvas.style.width = `${Math.floor(viewport.width / dpr)}px`;
+    renderTask = page.render({ canvasContext: canvas.getContext('2d'), viewport });
+    try {
+      await renderTask.promise;
+      if (renderedKey === key) stage.replaceChildren(canvas);
+    } catch (err) {
+      if (err?.name !== 'RenderingCancelledException') throw err;
+    }
+  }
+
   async function render(state) {
     const { doc } = state;
+    const locked = isRecordingActive(state);
     fileName.textContent = doc.name;
+    fileName.title = doc.name;
     pageTotal.textContent = doc.pageCount ? `/ ${doc.pageCount}` : '';
     pageInput.value = doc.pageCount ? doc.currentPage : '';
     pageInput.max = doc.pageCount || 1;
     pageInput.disabled = !doc.pageCount;
     prevBtn.disabled = !doc.pageCount || doc.currentPage <= 1;
     nextBtn.disabled = !doc.pageCount || doc.currentPage >= doc.pageCount;
+    for (const b of [zoomIn, zoomOut, zoomLabel, thumbsBtn]) b.disabled = !doc.pageCount;
+    zoomLabel.textContent = doc.zoom === 1 ? '맞춤' : `${Math.round(doc.zoom * 100)}%`;
+    openBtn.disabled = locked;
+    openBtn.title = locked ? '녹음 중에는 자료를 바꿀 수 없습니다' : 'PDF·PPTX 열기';
 
-    const key = `${doc.kind}:${doc.name}:${doc.currentPage}`;
+    thumbs.hidden = !showThumbs || !doc.pageCount;
+    renderThumbs(state);
+
+    const key = `${state.lecture.id}:${doc.kind}:${doc.name}:${doc.currentPage}:${doc.zoom}:${doc.loading ?? ''}`;
     if (key === renderedKey) return;
     renderedKey = key;
 
+    if (doc.loading) {
+      stage.replaceChildren(el('div', { class: 'empty' }, doc.loading));
+      return;
+    }
     if (!doc.kind) {
-      stage.replaceChildren(dropZone());
+      stage.replaceChildren(emptyView());
       return;
     }
-    if (doc.kind === 'demo') {
-      const slide = DEMO_SLIDES[doc.currentPage - 1];
-      stage.replaceChildren(el('article', { class: 'demo-slide' },
-        el('h2', {}, slide.title),
-        el('ul', {}, slide.bullets.map((b) => el('li', {}, b))),
-        el('span', { class: 'slide-no' }, `${doc.currentPage}`)));
+    if (doc.kind === 'slides') {
+      stage.replaceChildren(slideView(doc.slides[doc.currentPage - 1], doc.currentPage, doc.zoom));
       return;
     }
-    if (doc.kind === 'pdf' && pdfDoc) {
-      renderTask?.cancel();
-      const page = await pdfDoc.getPage(doc.currentPage);
-      if (renderedKey !== key) return; // 그 사이 다른 페이지로 이동함
-      const base = page.getViewport({ scale: 1 });
-      const fit = Math.max(0.5, (stage.clientWidth - 32) / base.width);
-      const dpr = window.devicePixelRatio || 1;
-      const viewport = page.getViewport({ scale: fit * dpr });
-      const canvas = el('canvas', { 'aria-label': `${doc.currentPage}페이지` });
-      canvas.width = viewport.width;
-      canvas.height = viewport.height;
-      canvas.style.width = `${viewport.width / dpr}px`;
-      renderTask = page.render({ canvasContext: canvas.getContext('2d'), viewport });
+    if (doc.kind === 'pdf' && doc.file) {
       try {
-        await renderTask.promise;
-        if (renderedKey === key) stage.replaceChildren(canvas);
+        await renderPdfPage(doc, key);
       } catch (err) {
-        if (err?.name !== 'RenderingCancelledException') console.error(err);
+        console.error(err);
+        if (renderedKey === key) stage.replaceChildren(el('div', { class: 'viewer-error' }, `페이지를 그리지 못했습니다: ${err.message}`));
       }
     }
   }
 
-   store.subscribe(render);
-
-  let lastSyncedPage = null;
-
-  store.subscribe((state) => {
-    if (state.doc.kind !== 'pdf') {
-      lastSyncedPage = null;
-      return;
+  // ---- 페이지 목록 (썸네일) ----
+  const thumbObserver = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      thumbObserver.unobserve(entry.target);
+      drawThumb(entry.target);
     }
+  }, { root: thumbs, rootMargin: '200px' });
 
-    const page = state.doc.currentPage;
+  async function drawThumb(item) {
+    const { doc } = store.get();
+    if (doc.kind !== 'pdf' || !doc.file) return;
+    try {
+      const pdf = await openPdf(doc.file);
+      const page = await pdf.getPage(Number(item.dataset.page));
+      const base = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: 200 / base.width });
+      const canvas = el('canvas', { 'aria-hidden': 'true' });
+      canvas.width = viewport.width;
+      canvas.height = viewport.height;
+      await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+      item.querySelector('.thumb-img')?.replaceChildren(canvas);
+    } catch { /* 썸네일 실패는 무시 */ }
+  }
 
-    if (page === lastSyncedPage) return;
+  function renderThumbs(state) {
+    if (!showThumbs || !state.doc.pageCount) { thumbsKey = ''; return; }
+    const { doc, memos } = state;
+    const counts = new Map();
+    for (const m of memos) counts.set(m.page, (counts.get(m.page) ?? 0) + 1);
+    const key = `${state.lecture.id}:${doc.kind}:${doc.name}:${doc.pageCount}`;
+    if (key !== thumbsKey) {
+      thumbsKey = key;
+      thumbObserver.disconnect();
+      thumbs.replaceChildren(...Array.from({ length: doc.pageCount }, (_, i) => {
+        const pageNo = i + 1;
+        const item = el('button', { class: 'thumb', dataset: { page: pageNo }, onClick: () => setPage(pageNo), 'aria-label': `${pageNo}페이지로 이동` },
+          el('span', { class: 'thumb-img' }, doc.kind === 'slides'
+            ? el('span', { class: 'thumb-text' }, (doc.slides[i]?.text ?? '').split('\n')[0] || `${pageNo}`) : ''),
+          el('span', { class: 'thumb-foot' }, el('span', {}, String(pageNo)), el('span', { class: 'thumb-count' })));
+        if (doc.kind === 'pdf') thumbObserver.observe(item);
+        return item;
+      }));
+    }
+    for (const item of thumbs.children) {
+      const pageNo = Number(item.dataset.page);
+      const current = pageNo === doc.currentPage;
+      item.classList.toggle('current', current);
+      if (current) item.setAttribute('aria-current', 'page'); else item.removeAttribute('aria-current');
+      const n = counts.get(pageNo) ?? 0;
+      const badge = item.querySelector('.thumb-count');
+      badge.textContent = n ? `메모 ${n}` : '';
+      if (current && scrolledTo !== `${thumbsKey}:${pageNo}`) {
+        scrolledTo = `${thumbsKey}:${pageNo}`;
+        item.scrollIntoView({ block: 'nearest' });
+      }
+    }
+  }
 
-    lastSyncedPage = page;
-
-    syncPage(page, elapsedMs()).catch((err) => {
-      console.error('페이지 동기화 실패:', err);
-      lastSyncedPage = null;
-    });
-  });
+  store.subscribe(render);
 }

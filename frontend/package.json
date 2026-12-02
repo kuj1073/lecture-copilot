@@ -1,0 +1,11 @@
+{
+  "name": "lecture-copilot-frontend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "강의자료 뷰어, 녹음 상태, 메모·질의응답 화면 (빌드 도구 없음)",
+  "scripts": {
+    "start": "cd .. && python3 -m http.server 5173",
+    "test": "node --test test/*.test.js"
+  }
+}

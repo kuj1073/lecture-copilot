@@ -6,12 +6,8 @@
   <title>lecture-copilot</title>
   <link rel="stylesheet" href="./css/style.css" />
 </head>
-<body>
-  <header class="topbar">
-    <h1 class="brand">lecture-copilot</h1>
-    <span class="lecture-title" id="lecture-title">새 강의</span>
-    <span class="mode-badge" id="mode-badge" title="stt·rag·data 연동 전까지 가짜 데이터로 동작합니다">MOCK 모드</span>
-  </header>
+<body class="booting">
+  <header class="topbar" id="topbar"></header>
 
   <main class="layout">
     <!-- 왼쪽: 강의자료 영역 -->
@@ -20,11 +16,12 @@
     <!-- 오른쪽: 녹음 상태 · 메모 · 질문답변 -->
     <aside class="side">
       <section class="pane recorder" id="recorder" aria-label="녹음 상태"></section>
-      <section class="pane notes" id="notes" aria-label="메모"></section>
+      <section class="pane notes" id="notes" aria-label="강의 메모와 발화 기록"></section>
       <section class="pane qa" id="qa" aria-label="질문과 답변"></section>
     </aside>
   </main>
 
+  <noscript>이 프로그램은 JavaScript가 필요합니다.</noscript>
   <script type="module" src="./src/main.js"></script>
 </body>
 </html>
