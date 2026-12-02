@@ -123,14 +123,6 @@ cd frontend && npm test     # 또는 저장소 최상위에서 node --test front
 data 서버는 이 환경에 FastAPI·PyMuPDF를 설치할 수 없어서, 같은 경로를 내는 대역 서버로 `data/lecture_manager.py`를 실행해 확인했다.
 실제 마이크 + Whisper는 브라우저에서 직접 확인해야 한다.
 
-## 팀원에게 전달할 점
-
-- **data (김찬서)**
-  - 질문·답변을 저장하는 API가 없어 질문·답변은 브라우저에만 보관된다. `/qa` 같은 기록 종류가 생기면 `data-sync.js`에 한 줄 추가하면 된다.
-  - 강의 목록 API(`GET /lectures`)가 없어 "서버에서 불러오기"는 강의 ID를 직접 입력해야 한다.
-  - 기존 `services/integration.js`가 하던 일(강의 생성·자료 업로드·페이지/발화/메모 전송)은 `services/data-sync.js`로 옮겼다. 서버가 꺼졌을 때 재시도하고, 서버가 재시작되면 `/load`로 복구하는 기능을 더했다.
-- **stt (김유종)**
-  - Whisper는 신뢰도를 주지 않는다. 그래서 RAG가 모든 메모에 "음성 인식 신뢰도 미제공"을 붙이는데, 화면에서는 이 사유만으로는 "확인 필요"를 띄우지 않는다.
   - 모델 준비 중에는 `onStatus`가 오지 않아 프론트엔드가 "모델 준비 중"을 직접 표시한다.
 - **rag (오서영)**
   - `createFrontendRag` 대신 `createRagClient`를 직접 써서 같은 메모 id를 최신 버전으로 갱신하고, 원래 메모를 "원문 보기"로 보여준다.
