@@ -1,0 +1,14 @@
+# data 서버가 저장하는 강의 기록 (실제 수업 발화가 들어갈 수 있음)
+lecture_records/
+
+# Python
+__pycache__/
+*.pyc
+
+# Node
+node_modules/
+
+# 환경 변수 (API 키)
+.env
+.env.*
+!.env.example
