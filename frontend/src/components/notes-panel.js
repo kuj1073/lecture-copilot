@@ -4,7 +4,7 @@
 // - AI 정리본이 있으면 "원문 보기"로 이전 버전 확인
 
 import { store, setPage } from '../store.js';
-import { el, formatTime, isNearBottom, on, emit } from '../util.js';
+import { el, formatTime, isNearBottom, on, emit, plainMath } from '../util.js';
 
 const KIND_LABEL = { concept: '개념', explain: '설명', example: '예시' };
 // Whisper는 신뢰도를 주지 않는다 → 모든 메모가 "확인 필요"가 되지 않게 이 사유만으로는 강조하지 않는다
@@ -71,8 +71,8 @@ export function mountNotesPanel(root) {
     return el('article', { class: `memo${strong ? ' uncertain' : ''}`, dataset: { id: m.id } },
       el('div', { class: 'memo-text' },
         el('span', { class: `memo-kind ${m.kind}` }, KIND_LABEL[m.kind] ?? '메모'),
-        m.text),
-      open && improved && el('div', { class: 'memo-original' }, el('span', { class: 'label' }, '원래 메모'), original.text),
+        plainMath(m.text)),
+      open && improved && el('div', { class: 'memo-original' }, el('span', { class: 'label' }, '원래 메모'), plainMath(original.text)),
       el('div', { class: 'memo-foot' },
         pageChip(m.page),
         el('button', { class: 'chip', title: '근거가 된 발화 보기',

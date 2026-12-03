@@ -59,3 +59,23 @@ export function on(type, fn) {
   bus.addEventListener(type, handler);
   return () => bus.removeEventListener(type, handler);
 }
+
+// AI 답변이나 그림 PDF에서 읽어 온 글자에 섞인 LaTeX 수식($x$, \lim_{x \to a})을 읽을 수 있는 일반 텍스트로 바꾼다.
+// 화면에 수식 렌더러가 없어서 그대로 두면 $, \ 기호가 노출된다.
+const LATEX_SYMBOLS = {
+  to: '→', rightarrow: '→', leftarrow: '←', infty: '∞', le: '≤', leq: '≤', ge: '≥', geq: '≥', ne: '≠', neq: '≠',
+  cdot: '·', times: '×', div: '÷', pm: '±', approx: '≈', sum: 'Σ', int: '∫', sqrt: '√', partial: '∂',
+  alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', Delta: 'Δ', epsilon: 'ε', varepsilon: 'ε', theta: 'θ',
+  lambda: 'λ', mu: 'μ', pi: 'π', sigma: 'σ', phi: 'φ', omega: 'ω',
+  lim: 'lim', sin: 'sin', cos: 'cos', tan: 'tan', log: 'log', ln: 'ln', exp: 'exp', max: 'max', min: 'min',
+};
+export function plainMath(text) {
+  if (typeof text !== 'string' || !/[$\\]/.test(text)) return text;
+  return text
+    .replace(/\$\$?([^$]+?)\$\$?/g, '$1')                           // $...$, $$...$$ 구분자 제거
+    .replace(/\\frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, '($1)/($2)')  // \frac{a}{b} → (a)/(b)
+    .replace(/\\(?:left|right|displaystyle|mathrm|text|operatorname)\b\s*/g, '')
+    .replace(/\\([A-Za-z]+)/g, (m, name) => LATEX_SYMBOLS[name] ?? name)
+    .replace(/([_^])\{([^{}]*)\}/g, '$1$2')                         // x_{a} → x_a
+    .replace(/\\([{}%&#_ ,;!])/g, '$1');                            // \{ \} 같은 이스케이프 제거
+}

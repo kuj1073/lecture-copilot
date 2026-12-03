@@ -2,7 +2,7 @@
 // 답변을 기다리는 동안에도 녹음·메모 누적은 계속되고 입력창도 막지 않는다.
 
 import { store, setPage } from '../store.js';
-import { el, formatTime, isNearBottom, emit } from '../util.js';
+import { el, formatTime, isNearBottom, emit, plainMath } from '../util.js';
 import { sourceLabel } from '../lecture-io.js';
 import { ask, retryQuestion } from '../services/index.js';
 
@@ -52,7 +52,7 @@ export function mountQaPanel(root) {
   }
 
   function sourceChip(src, quote) {
-    return el('button', { class: `chip ${src.type === 'page' ? 'src-page' : 'src-utt'}`, title: quote ? `“${quote}”` : '', onClick: () => openSource(src) },
+    return el('button', { class: `chip ${src.type === 'page' ? 'src-page' : 'src-utt'}`, title: quote ? `“${plainMath(quote)}”` : '', onClick: () => openSource(src) },
       src.type === 'page' ? `📄 ${sourceLabel(src)}` : `🗣 ${sourceLabel(src)}`);
   }
 
@@ -64,11 +64,11 @@ export function mountQaPanel(root) {
     if (item.statements?.length) {
       // 강의 근거가 있는 문장은 출처(페이지·발화 시각), AI가 일반 지식으로 보탠 문장은 "일반 지식" 표시
       return el('ul', { class: 'statements' }, item.statements.map((st) =>
-        el('li', {}, el('span', {}, st.text), st.basis === 'general'
+        el('li', {}, el('span', {}, plainMath(st.text)), st.basis === 'general'
           ? el('span', { class: 'chip muted', title: '강의자료와 발화에 없는 내용을 AI가 일반 지식으로 보충했습니다' }, '일반 지식')
           : el('span', { class: 'cites' }, citationList(st.citations)))));
     }
-    return el('div', { class: 'answer-text' }, item.answer ?? '');
+    return el('div', { class: 'answer-text' }, plainMath(item.answer ?? ''));
   }
 
   function quotes(item) {
@@ -79,7 +79,7 @@ export function mountQaPanel(root) {
     if (!unique.length) return null;
     return el('details', { class: 'quotes' },
       el('summary', {}, `근거 원문 ${unique.length}개 보기`),
-      unique.map((c) => el('blockquote', {}, el('div', { class: 'quote-src' }, sourceChip(c.source)), c.quote)));
+      unique.map((c) => el('blockquote', {}, el('div', { class: 'quote-src' }, sourceChip(c.source)), plainMath(c.quote))));
   }
 
   function answerNode(item) {
@@ -103,7 +103,7 @@ export function mountQaPanel(root) {
       sourceChips,
       item.differences?.length > 0 && el('div', { class: 'differences' },
         el('strong', {}, '자료와 발화가 다르게 설명한 부분'),
-        item.differences.map((d) => el('div', {}, d.explanation, el('span', { class: 'cites' }, citationList(d.citations))))),
+        item.differences.map((d) => el('div', {}, plainMath(d.explanation), el('span', { class: 'cites' }, citationList(d.citations))))),
       quotes(item),
       el('span', { class: 'scope' },
         `${formatTime(item.askedAtMs)} 시점까지의 발화 기준` + (item.page ? ` · ${item.page}페이지에서 질문` : '')

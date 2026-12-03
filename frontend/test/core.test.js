@@ -9,6 +9,15 @@ import {
   makeSnapshot, restoreState, snapshotFromDataApi, toMarkdown, formatClock, safeFileName, summarize,
 } from '../src/lecture-io.js';
 import { normalizeConfig, loadConfig, resolveMode } from '../src/config.js';
+import { plainMath } from '../src/util.js';
+
+test('LaTeX 수식은 화면용 일반 텍스트로 바꾼다', () => {
+  assert.equal(plainMath('변수 $x$가 $a$에 가까워질 때'), '변수 x가 a에 가까워질 때');
+  assert.equal(plainMath('$\\lim_{x \\to a} f(x) = L$'), 'lim_x → a f(x) = L');
+  assert.equal(plainMath('$\\lim_{x\\to a^-} f(x) = \\infty$'), 'lim_x→ a^- f(x) = ∞');
+  assert.equal(plainMath('$\\frac{1}{x}$'), '(1)/(x)');
+  assert.equal(plainMath('수식 없는 문장, 가격 3달러'), '수식 없는 문장, 가격 3달러');
+});
 
 function freshLecture(patch = {}) {
   store.replace({ ...initialState({ mode: 'demo' }), ...patch });
