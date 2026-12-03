@@ -13,7 +13,10 @@ export function createStt({ onStatus, onUtterance, onPending, getPageAt, getElap
     async start() {
       onPending(0);
 
+      // 주소에 ?stt=small 을 붙이면 더 큰 Whisper 모델 사용 (기본 base)
+      const model = new URLSearchParams(globalThis.location?.search ?? '').get('stt') === 'small' ? 'small' : 'base';
       pipeline = new LivePipeline({
+        model,
         onStatus,
         onPending,
         getElapsed,

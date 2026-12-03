@@ -1,12 +1,40 @@
 import { pipeline } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers/+esm';
 
-const MODEL_ID = 'Xenova/whisper-base';
+// 사용할 Whisper 모델. 클수록 한국어 인식이 좋아지지만 처음 내려받는 용량과 처리 시간이 늘어난다.
+const MODELS = {
+  base: 'Xenova/whisper-base',
+  small: 'Xenova/whisper-small',
+};
 
 let transcriberPromise = null;
+let loadedInfo = null;
 
-function getTranscriber() {
+async function createTranscriber(size) {
+  const modelId = MODELS[size] ?? MODELS.base;
+  // 그래픽카드 가속(WebGPU)을 쓸 수 있으면 먼저 시도하고, 안 되면 CPU(WASM)로 돌린다
+  if (self.navigator?.gpu) {
+    try {
+      const adapter = await self.navigator.gpu.requestAdapter();
+      if (adapter) {
+        const transcriber = await pipeline('automatic-speech-recognition', modelId, {
+          device: 'webgpu', dtype: { encoder_model: 'fp32', decoder_model_merged: 'q4' },
+        });
+        loadedInfo = { model: modelId, device: 'webgpu' };
+        return transcriber;
+      }
+    } catch (error) {
+      console.warn('[whisper-worker] WebGPU 사용 실패, CPU로 전환:', error.message);
+    }
+  }
+  const transcriber = await pipeline('automatic-speech-recognition', modelId, { dtype: 'q8' });
+  loadedInfo = { model: modelId, device: 'wasm' };
+  return transcriber;
+}
+
+function getTranscriber(size) {
   if (!transcriberPromise) {
-    transcriberPromise = pipeline('automatic-speech-recognition', MODEL_ID, { dtype: 'q8' });
+    transcriberPromise = createTranscriber(size);
+    transcriberPromise.catch(() => { transcriberPromise = null; });
   }
   return transcriberPromise;
 }
@@ -16,8 +44,8 @@ self.onmessage = async (event) => {
 
   if (type === 'load') {
     try {
-      await getTranscriber();
-      self.postMessage({ type: 'ready' });
+      await getTranscriber(event.data.model);
+      self.postMessage({ type: 'ready', ...loadedInfo });
     } catch (error) {
       self.postMessage({ type: 'error', message: error.message });
     }
@@ -28,6 +56,7 @@ self.onmessage = async (event) => {
     const { samples } = event.data;
     try {
       const transcriber = await getTranscriber();
+      const started = performance.now();
       const result = await transcriber(samples, {
         language: 'korean',
         task: 'transcribe',
@@ -35,7 +64,10 @@ self.onmessage = async (event) => {
         no_repeat_ngram_size: 3,
         repetition_penalty: 1.3,
       });
-      self.postMessage({ type: 'result', text: (result?.text || '').trim() });
+      self.postMessage({
+        type: 'result', text: (result?.text || '').trim(),
+        audioSeconds: samples.length / 16000, processSeconds: (performance.now() - started) / 1000,
+      });
     } catch (error) {
       self.postMessage({ type: 'error', message: error.message });
     }

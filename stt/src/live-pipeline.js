@@ -88,7 +88,7 @@ function mergeFloat32(chunks) {
 }
 
 export class LivePipeline {
-  constructor({ onUtterance, onStatus, onPending, getElapsed }) {
+  constructor({ onUtterance, onStatus, onPending, getElapsed, model = 'base' }) {
     this.onUtterance = onUtterance ?? (() => {});
     this.onStatus = onStatus ?? (() => {});
     this.onPending = onPending ?? (() => {});
@@ -105,7 +105,7 @@ export class LivePipeline {
       this._rejectReady?.(new Error(event.message));
       this.onStatus(RecordingStatus.ERROR);
     };
-    this.worker.postMessage({ type: 'load' });
+    this.worker.postMessage({ type: 'load', model });
 
     this.audioContext = null;
     this.sourceNode = null;
@@ -123,11 +123,16 @@ export class LivePipeline {
 
   handleWorkerMessage(data) {
     if (data.type === 'ready') {
+      console.info(`[stt] 음성 인식 모델 준비 완료: ${data.model} (${data.device === 'webgpu' ? '그래픽카드 가속' : 'CPU'})`);
       this._resolveReady();
       return;
     }
 
     if (data.type === 'result') {
+      // 처리 시간이 음성 길이보다 길면 실시간을 못 따라가고 점점 밀린다 (모델 크기 비교용)
+      if (data.audioSeconds) {
+        console.info(`[stt] ${data.audioSeconds.toFixed(1)}초 음성 -> ${data.processSeconds.toFixed(1)}초 처리 (${(data.processSeconds / data.audioSeconds).toFixed(2)}배)`);
+      }
       if (data.text && isLikelyHallucination(data.text)) {
         console.debug('[stt] 환각으로 보이는 문장 제외:', data.text);
       } else if (data.text) {
