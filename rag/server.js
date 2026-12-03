@@ -17,7 +17,7 @@ function authorized(value, token) {
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
-async function readJson(request) {
+async function readJson(request, maxBytes = 2000000) {
   if (!request.headers['content-type']?.toLowerCase().startsWith('application/json')) {
     throw Object.assign(new Error('JSON 요청이 필요합니다.'), { status: 415 });
   }
@@ -25,7 +25,7 @@ async function readJson(request) {
   const chunks = [];
   for await (const chunk of request) {
     size += chunk.length;
-    if (size > 2000000) throw Object.assign(new Error('요청은 2MB 이하여야 합니다.'), { status: 413 });
+    if (size > maxBytes) throw Object.assign(new Error(`요청은 ${Math.round(maxBytes / 1000000)}MB 이하여야 합니다.`), { status: 413 });
     chunks.push(chunk);
   }
   try {
@@ -68,6 +68,19 @@ export function createRagServer({ provider = null, token = '', maxSessions = 32 
         send(200, { status: 'ok', provider: provider?.name ?? 'extractive' }); return;
       }
       if (!authorized(request.headers.authorization, token)) { send(401, { error: 'RAG API 인증이 필요합니다.' }); return; }
+      // 본문이 그림으로 된 슬라이드의 글자 읽기. 키는 서버에만 있으므로 브라우저는 이미지만 보낸다.
+      if (url.pathname === '/ocr' && request.method === 'POST') {
+        if (!provider?.readImage) { send(503, { error: '이미지 글자 인식은 Gemini 키가 설정된 경우에만 사용할 수 있습니다.' }); return; }
+        const body = await readJson(request, 8000000);
+        if (!['image/jpeg', 'image/png', 'image/webp'].includes(body.mimeType)) { send(400, { error: '지원하지 않는 이미지 형식입니다.' }); return; }
+        if (typeof body.image !== 'string' || !/^[A-Za-z0-9+/=]+$/.test(body.image)) { send(400, { error: '이미지는 base64 문자열이어야 합니다.' }); return; }
+        try {
+          send(200, { text: await provider.readImage({ imageBase64: body.image, mimeType: body.mimeType }) });
+        } catch (error) {
+          send(error.message === 'provider_rate_limit' ? 429 : 502, { error: error.message });
+        }
+        return;
+      }
       if (url.pathname === '/lectures' && request.method === 'POST') {
         const body = await readJson(request);
         if (sessions.has(body.lectureId)) {

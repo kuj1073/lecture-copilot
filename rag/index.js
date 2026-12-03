@@ -20,7 +20,9 @@ export class LectureRag {
   setPages(pages) {
     const next = normalizePages(pages, this.#lectureId);
     if (JSON.stringify(next) === JSON.stringify(this.#pages)) return;
-    if (this.#pages.length && (this.#utterances.size || this.#history.length || this.#pendingQuestions)) {
+    // 같은 자료의 페이지 텍스트만 보강하는 경우(이미지 페이지 글자 인식 결과)는 녹음 중에도 허용한다
+    const samePages = next.length === this.#pages.length && next.every((p, i) => p.page === this.#pages[i].page);
+    if (this.#pages.length && !samePages && (this.#utterances.size || this.#history.length || this.#pendingQuestions)) {
       throw new Error('기록이 있는 강의의 자료는 교체할 수 없습니다. 새 강의를 만드세요.');
     }
     this.#pages = next;

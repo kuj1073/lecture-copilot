@@ -142,3 +142,11 @@ test('유효하지 않은 시간·신뢰도·페이지·빈 발화는 기록하�
   assert.throws(() => rag.search('FCFS', { askedAtMs: 300, limit: 0 }));
   assert.equal(rag.getMemos().length, 0);
 });
+
+test('기록이 있어도 같은 자료의 페이지 텍스트 보강(글자 인식 결과)은 허용하고, 다른 자료로 교체는 막는다', () => {
+  const rag = new LectureRag({ lectureId: 'a', pages: [{ page: 1, text: '극한' }, { page: 2, text: '한쪽극한' }] });
+  rag.addUtterance({ id: 'u1', lectureId: 'a', page: 1, text: '극한의 정의', startMs: 0, endMs: 10, confidence: 0.9 }, { receivedAtMs: 10 });
+  rag.setPages([{ page: 1, text: '극한\nlim f(x) = L' }, { page: 2, text: '한쪽극한' }]);
+  assert.match(rag.exportState().pages?.[0]?.text ?? JSON.stringify(rag.search('lim', { askedAtMs: 20 })), /lim/);
+  assert.throws(() => rag.setPages([{ page: 1, text: '다른 자료' }]), /교체할 수 없습니다/);
+});

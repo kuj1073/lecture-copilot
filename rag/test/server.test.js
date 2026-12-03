@@ -115,3 +115,19 @@ test('기존 UI 어댑터는 개선 메모를 새 버전 ID로 전달한다', as
   assert.equal(new Set(received.map((m) => m.ragMemoId)).size, 1);
   await client.close();
 });
+
+test('이미지 슬라이드 글자 인식(/ocr)은 Gemini가 있을 때만 동작하고 형식을 검사한다', async (t) => {
+  const seen = [];
+  const withOcr = await start(t, { provider: { name: 'gemini', generate: async () => ({}),
+    readImage: async (input) => { seen.push(input); return 'lim f(x) = L'; } } });
+  const ok = await fetch(`${withOcr}/ocr`, json({ image: 'aGVsbG8=', mimeType: 'image/jpeg' }));
+  assert.equal(ok.status, 200); assert.equal((await ok.json()).text, 'lim f(x) = L');
+  assert.equal(seen[0].imageBase64, 'aGVsbG8=');
+  assert.equal((await fetch(`${withOcr}/ocr`, json({ image: 'aGVsbG8=', mimeType: 'text/html' }))).status, 400);
+  assert.equal((await fetch(`${withOcr}/ocr`, json({ image: '<script>', mimeType: 'image/png' }))).status, 400);
+  const limited = await start(t, { provider: { name: 'gemini', generate: async () => ({}),
+    readImage: async () => { throw new Error('provider_rate_limit'); } } });
+  assert.equal((await fetch(`${limited}/ocr`, json({ image: 'aGVsbG8=', mimeType: 'image/jpeg' }))).status, 429);
+  const noKey = await start(t);
+  assert.equal((await fetch(`${noKey}/ocr`, json({ image: 'aGVsbG8=', mimeType: 'image/jpeg' }))).status, 503);
+});

@@ -1,3 +1,15 @@
+/** 이미지로 된 슬라이드 한 장의 글자를 RAG 서버(Gemini)로 읽어 온다. 429면 err.status로 알 수 있다. */
+export async function recognizeSlideImage({ baseUrl = 'http://127.0.0.1:8010', token = '', image, mimeType = 'image/jpeg', fetchImpl = fetch }) {
+  const response = await fetchImpl(`${baseUrl.replace(/\/$/, '')}/ocr`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify({ image, mimeType }), signal: AbortSignal.timeout(90000),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw Object.assign(new Error(result.error || `RAG HTTP ${response.status}`), { status: response.status });
+  return result.text ?? '';
+}
+
 /** 브라우저 연결부. Gemini 키를 받지 않는다. token은 선택적인 RAG 서버 인증용이다. */
 export function createRagClient({ lectureId, baseUrl = 'http://127.0.0.1:8010', token = '',
   getElapsed, onMemo = () => {}, onError = () => {}, pollMs = 700, fetchImpl = fetch } = {}) {
