@@ -79,10 +79,13 @@ function checkedList(list, min, max) {
   if (!Array.isArray(list) || list.length < min || list.length > max) throw new Error('invalid_model_output');
   return list;
 }
+// 인용 비교용: 공백과 수식 표기 기호($ \ { })는 무시한다. 그림 PDF에서 읽은 글자에는 $a$ 같은 표기가 섞여 있어서
+// 모델이 기호를 뺀 채 인용하면 내용은 같아도 불일치로 걸리던 문제
+const quoteKey = (text) => cleanText(text).replace(/[\s$\\{}]/gu, '');
 function checkCitation(input, evidence) {
   const match = evidence.find((item) => item.id === input?.id);
   const quote = checkedText(input?.quote, 1000);
-  if (!match || cleanText(quote).length < 3 || !cleanText(match.text).includes(cleanText(quote))) throw new Error('invalid_citation');
+  if (!match || quoteKey(quote).length < 3 || !quoteKey(match.text).includes(quoteKey(quote))) throw new Error('invalid_citation');
   return { id: match.id, quote, source: { ...match.source }, uncertain: match.uncertain };
 }
 export function uniqueSources(citations) {
@@ -90,7 +93,8 @@ export function uniqueSources(citations) {
 }
 export function validateMemo(output, evidence, utteranceId) {
   if (!['concept', 'explain', 'example'].includes(output?.kind) || typeof output.uncertain !== 'boolean') throw new Error('invalid_model_output');
-  const citations = checkedList(output.citations, 1, 5).map((c) => checkCitation(c, evidence));
+  // 원문과 맞지 않는 인용은 그 인용만 빼고 메모는 살린다 (예전엔 하나만 틀려도 메모 전체를 버려 실측 15개 중 7개가 실패)
+  const citations = checkedList(output.citations, 0, 5).map((c) => citationOrNull(c, evidence)).filter(Boolean);
   // 음성 인식이 심하게 깨지면 모델이 발화에서 인용할 문장을 못 찾고 자료만 인용한다. 예전엔 이런 메모를 버렸는데,
   // 그러면 교정이 가장 필요한 경우에 AI 정리가 전부 막혀서, 발화를 근거로 붙이고 "자료 기준 정리" 표시를 단다.
   const extraReasons = [];
