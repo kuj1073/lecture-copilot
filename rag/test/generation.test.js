@@ -31,12 +31,15 @@ test('AI 메모 개선 후 이전 버전과 원문을 보존한다', async () =>
   assert.equal(rag.getUtterances()[0].text, speechText);
 });
 
-test('메모가 현재 발화 인용을 생략하면 기본 메모를 보존한다', async () => {
-  const rag = session({ generate: async () => ({ kind: 'explain', text: '발화와 다른 메모',
+test('메모가 깨진 발화 대신 자료만 인용하면 발화를 근거로 붙이고 자료 기준 정리로 표시한다', async () => {
+  const rag = session({ generate: async () => ({ kind: 'explain', text: '라운드 로빈의 타임 퀀텀은 50ms이다.',
     citations: [{ id: 'p:1:0', quote: pageText }], uncertain: false, uncertaintyReasons: [] }) });
-  rag.enqueueUtterance(sample(), { receivedAtMs: 30 }); await rag.flush();
-  assert.equal(rag.getMemos()[0].version, 1);
-  assert.equal(rag.getMemos()[0].generationError, 'missing_utterance_citation');
+  rag.enqueueUtterance(sample({ text: '라운드 로빈 타임 컴 오십' }), { receivedAtMs: 30 }); await rag.flush();
+  const memo = rag.getMemos()[0];
+  assert.equal(memo.version, 2); assert.equal(memo.generationError, undefined);
+  assert.equal(memo.uncertain, true);
+  assert.ok(memo.uncertaintyReasons.includes('발화가 불분명해 강의자료 기준으로 정리함'));
+  assert.ok(memo.sources.some((s) => s.type === 'utterance' && s.utteranceId === 'u1'));
 });
 
 test('모델이 근거 ID 또는 인용문을 지어내면 그 인용은 버리고 문장은 일반 지식으로 표시한다', async () => {

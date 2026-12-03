@@ -91,15 +91,24 @@ export function uniqueSources(citations) {
 export function validateMemo(output, evidence, utteranceId) {
   if (!['concept', 'explain', 'example'].includes(output?.kind) || typeof output.uncertain !== 'boolean') throw new Error('invalid_model_output');
   const citations = checkedList(output.citations, 1, 5).map((c) => checkCitation(c, evidence));
-  if (!citations.some((c) => c.source.utteranceId === utteranceId)) throw new Error('missing_utterance_citation');
+  // 음성 인식이 심하게 깨지면 모델이 발화에서 인용할 문장을 못 찾고 자료만 인용한다. 예전엔 이런 메모를 버렸는데,
+  // 그러면 교정이 가장 필요한 경우에 AI 정리가 전부 막혀서, 발화를 근거로 붙이고 "자료 기준 정리" 표시를 단다.
+  const extraReasons = [];
+  if (!citations.some((c) => c.source.utteranceId === utteranceId)) {
+    const speech = evidence.find((e) => e.source.utteranceId === utteranceId);
+    if (!speech) throw new Error('missing_utterance_citation');
+    citations.unshift({ id: speech.id, quote: speech.text.slice(0, 1000), source: { ...speech.source }, uncertain: true });
+    extraReasons.push('발화가 불분명해 강의자료 기준으로 정리함');
+  }
   const corrections = checkedCorrections(output.corrections, evidence, utteranceId);
   return {
     text: checkedText(output.text), kind: output.kind, citations, corrections,
     // 교정한 메모는 사용자가 원문과 비교해 볼 수 있게 표시한다
     uncertain: output.uncertain || corrections.length > 0 || citations.some((c) => c.uncertain),
     uncertaintyReasons: [
-      ...checkedList(output.uncertaintyReasons, 0, 5).map((s) => checkedText(s, 200)),
+      ...extraReasons,
       ...corrections.map((c) => `음성 인식 교정: ${c.from} → ${c.to}`),
+      ...checkedList(output.uncertaintyReasons, 0, 5).map((s) => checkedText(s, 200)),
     ].slice(0, 8),
     sources: uniqueSources(citations), method: 'gemini',
   };
