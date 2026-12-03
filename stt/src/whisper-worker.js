@@ -60,6 +60,9 @@ self.onmessage = async (event) => {
       const result = await transcriber(samples, {
         language: 'korean',
         task: 'transcribe',
+        // 처리가 밀려 여러 구간이 합쳐지면 30초를 넘을 수 있는데, Whisper는 한 번에 30초까지만 보므로 나눠서 처리
+        chunk_length_s: 30,
+        stride_length_s: 5,
         // 무음/애매한 구간에서 같은 단어를 계속 반복하는 환각을 줄이기 위한 옵션
         no_repeat_ngram_size: 3,
         repetition_penalty: 1.3,
