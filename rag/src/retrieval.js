@@ -16,6 +16,26 @@ function chunks(text, size = 1200) {
   return result;
 }
 
+// "지금까지 배운 거 정리해줘"처럼 내용 단어 없이 전체를 묻는 질문. 키워드 검색으로는 근거를 하나도 못 찾으므로 따로 처리한다.
+const SUMMARY_INTENT = /(정리|요약|배운|배웠|지금까지|여태|핵심|전체\s*내용|무슨\s*내용|뭐\s*했|뭘\s*했|뭐\s*배|복습)/u;
+const SUMMARY_WORD = /^(지금\S*|여태\S*|오늘\S*|이번\S*|시간\S*|수업\S*|강의\S*|내용\S*|전체\S*|핵심\S*|배운\S*|배웠\S*|정리\S*|요약\S*|복습\S*|무슨|뭐했\S*|뭘|했\S*|해봐|해주세요|좀|한번|거|것|[ᄀ-ᇿㄱ-ㆎ]+)$/u; // 마지막: ㄱㄱ, ㅋㅋ 같은 자모만 있는 말(정규화 후 코드까지 포함)
+const SUMMARY_SPEECH_CHARS = 11000; // 강의가 길면 가장 최근 발화부터 이 분량만 남긴다
+
+function summaryEvidence({ pages, speech, currentPage }) {
+  // 지금까지 발화가 연결된 페이지 + 현재 페이지를 페이지 순서대로, 발화는 시간 순서대로 넣는다
+  const seen = new Set(speech.map((s) => s.source.page).filter(Boolean));
+  if (currentPage) seen.add(currentPage);
+  const pageItems = pages.filter((p) => seen.has(p.page)).sort((a, b) => a.page - b.page)
+    .map((p) => ({ id: `p:${p.page}:0`, text: chunks(p.text)[0] ?? '', source: { type: 'page', page: p.page },
+      uncertain: false, match: 'summary' }))
+    .filter((item) => item.text);
+  const ordered = [...speech].sort((a, b) => a.source.startMs - b.source.startMs);
+  let total = ordered.reduce((sum, s) => sum + s.text.length, 0);
+  while (ordered.length > 1 && total > SUMMARY_SPEECH_CHARS) total -= ordered.shift().text.length;
+  // 발화를 먼저 넣고 자료는 남는 분량 안에서 넣는다(요약의 중심은 실제로 설명한 내용)
+  return [...ordered.map((s) => ({ ...s, match: 'summary' })), ...pageItems];
+}
+
 export function retrieveEvidence({ question, pages, utterances, askedAtMs, currentPage, limit }) {
   const requestedPages = new Set([...question.matchAll(/(\d+)\s*(?:페이지|쪽)/gu)].map((m) => Number(m[1])));
   if (/(앞|이전)\s*페이지/u.test(question) && currentPage > 1) {
@@ -32,8 +52,12 @@ export function retrieveEvidence({ question, pages, utterances, askedAtMs, curre
     // 모델이 모든 메모·답변에 "발화가 불확실하다"는 말만 반복하게 된다.
     uncertain: u.confidence != null && u.confidence < 0.7,
   }));
+  const summaryOnly = SUMMARY_INTENT.test(question) && !requestedPages.size
+    && [...terms].every((term) => SUMMARY_WORD.test(term));
   let matches;
-  if (recentOnly) {
+  if (summaryOnly) {
+    matches = summaryEvidence({ pages, speech, currentPage });
+  } else if (recentOnly) {
     matches = speech.sort((a, b) => b.source.endMs - a.source.endMs)
       .map((candidate) => ({ ...candidate, score: 1, match: 'recent' }));
   } else {
@@ -54,9 +78,9 @@ export function retrieveEvidence({ question, pages, utterances, askedAtMs, curre
       Number(b.source.page === currentPage) - Number(a.source.page === currentPage) ||
       (b.source.endMs ?? -1) - (a.source.endMs ?? -1));
   }
-  const selected = matches.slice(0, limit);
+  const selected = summaryOnly ? matches : matches.slice(0, limit);
   // 자료와 발화가 모두 검색됐다면 양쪽 근거를 확보한다.
-  if (limit > 1 && selected.length === limit) {
+  if (!summaryOnly && limit > 1 && selected.length === limit) {
     for (const type of ['page', 'utterance']) {
       if (!selected.some((item) => item.source.type === type)) {
         const missing = matches.find((item) => item.source.type === type);

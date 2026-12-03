@@ -150,3 +150,19 @@ test('기록이 있어도 같은 자료의 페이지 텍스트 보강(글자 인
   assert.match(rag.exportState().pages?.[0]?.text ?? JSON.stringify(rag.search('lim', { askedAtMs: 20 })), /lim/);
   assert.throws(() => rag.setPages([{ page: 1, text: '다른 자료' }]), /교체할 수 없습니다/);
 });
+
+test('"지금까지 배운 거 정리"처럼 내용 단어 없는 요약 질문은 지금까지의 발화와 본 페이지를 근거로 쓴다', () => {
+  const rag = new LectureRag({ lectureId: 'a', pages: [{ page: 1, text: '극한의 정의' }, { page: 2, text: '한쪽 극한' }, { page: 3, text: '무한 극한' }] });
+  rag.addUtterance({ id: 'u1', lectureId: 'a', page: 1, text: '오늘은 극한을 배웁니다', startMs: 0, endMs: 10, confidence: null }, { receivedAtMs: 10 });
+  rag.addUtterance({ id: 'u2', lectureId: 'a', page: 2, text: '좌극한과 우극한이 있어요', startMs: 10, endMs: 20, confidence: null }, { receivedAtMs: 20 });
+  rag.addUtterance({ id: 'u3', lectureId: 'a', page: 3, text: '이건 질문 이후 발화', startMs: 40, endMs: 50, confidence: null }, { receivedAtMs: 50 });
+  for (const question of ['지금까지 배운거 정리 ㄱㄱ', '오늘 뭐 배웠어?', '요약해줘', '핵심만 정리해줘']) {
+    const { matches, insufficient } = rag.search(question, { askedAtMs: 30, currentPage: 2 });
+    assert.equal(insufficient, false, question);
+    assert.deepEqual(matches.filter((m) => m.source.type === 'utterance').map((m) => m.source.utteranceId), ['u1', 'u2'], question);
+    assert.deepEqual(matches.filter((m) => m.source.type === 'page').map((m) => m.source.page), [1, 2], question);
+  }
+  // 내용 단어가 있으면 기존 키워드 검색 그대로
+  const keyword = rag.search('한쪽 극한 정리해줘', { askedAtMs: 30, currentPage: 2 });
+  assert.ok(keyword.matches.every((m) => m.match === 'keyword'));
+});
