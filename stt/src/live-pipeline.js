@@ -2,13 +2,78 @@ import { RecordingStatus } from './status.js';
 
 const SAMPLE_RATE = 16000;
 const CHUNK_SECONDS = 6; // Whisper는 Vosk처럼 단어 단위 실시간이 아니라 구간 단위로 처리한다
-const SILENCE_RMS_THRESHOLD = 0.01; // 이보다 조용한 구간은 인식을 시도하지 않는다 (무음에서의 환각 방지)
 const SCRIPT_PROCESSOR_BUFFER_SIZE = 4096;
+
+// 말소리 판별 (무음·잡음 구간에서 Whisper가 문장을 지어내는 환각 방지)
+// 구간 전체 평균 크기 하나로만 보면 키보드·마우스 딸깍 소리 몇 번에도 기준을 넘어버려서,
+// 30ms 조각으로 나눠 "말처럼 일정 시간 이어지는 소리"가 있을 때만 인식한다.
+const FRAME_SIZE = (SAMPLE_RATE * 30) / 1000;
+const MIN_ABS_LEVEL = 0.003;   // 주변이 아무리 조용해도 이보다 작은 소리는 말로 보지 않는다
+const NOISE_MULTIPLIER = 2.5;  // 주변 소음 크기의 몇 배 이상이어야 말로 볼지
+const MIN_VOICED_RATIO = 0.08; // 구간 중 말소리 조각 비율 (6초 기준 약 0.5초)
+const MIN_VOICED_RUN = 5;      // 연속 말소리 조각 수 (약 150ms) — 딸깍 소리는 수십 ms라 여기서 걸러진다
+const MAX_GAP_FRAMES = 1;      // 음절 안에서 소리가 잠깐 작아지는 조각은 이 개수까지 끊긴 걸로 보지 않는다
+const NOISE_FLOOR_RISE = 1.05; // 주변 소음 추정치가 구간마다 올라갈 수 있는 최대 비율 (말소리를 소음으로 착각하지 않게 천천히)
+const INITIAL_FLOOR_MAX = 0.005; // 녹음 시작 직후부터 말이 이어지면 그 말소리를 소음으로 착각하지 않도록 첫 추정치에 상한을 둔다
+
+// Whisper가 무음·잡음에서 자주 지어내는 문장들 (영상 자막 학습 데이터의 흔적)
+const HALLUCINATION_PATTERNS = [
+  /시청\s*해\s*주셔서\s*감사/,
+  /구독(과|이나|\s)*좋아요/,
+  /다음\s*(영상|시간)에서\s*만나/,
+  /MBC\s*뉴스/i,
+  /자막\s*(제공|by)/i,
+];
 
 function rms(samples) {
   let sum = 0;
   for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
   return Math.sqrt(sum / samples.length);
+}
+
+/** 구간을 30ms 조각으로 나눠 말소리가 있는지 판단한다. noiseFloor는 이전 구간까지의 주변 소음 추정치 */
+export function analyzeSpeech(samples, noiseFloor = null) {
+  const frameCount = Math.floor(samples.length / FRAME_SIZE);
+  if (frameCount === 0) return { speech: false, voicedRatio: 0, longestRun: 0, noiseFloor };
+
+  const levels = new Float32Array(frameCount);
+  for (let f = 0; f < frameCount; f++) {
+    levels[f] = rms(samples.subarray(f * FRAME_SIZE, (f + 1) * FRAME_SIZE));
+  }
+  // 구간 안에서 조용한 쪽 10% 크기를 그 순간의 주변 소음으로 본다
+  const chunkFloor = Float32Array.from(levels).sort()[Math.floor(frameCount * 0.1)];
+  // 더 조용해지면 바로 따라 내려가고, 시끄러워지면 천천히만 올라간다
+  const floor = noiseFloor === null
+    ? Math.min(chunkFloor, INITIAL_FLOOR_MAX)
+    : Math.min(chunkFloor, noiseFloor * NOISE_FLOOR_RISE);
+  const threshold = Math.max(floor * NOISE_MULTIPLIER, MIN_ABS_LEVEL);
+
+  let voiced = 0;
+  let run = 0;   // 지금 이어지고 있는 말소리 길이 (잠깐 끊긴 조각 포함)
+  let gap = 0;   // 직전 말소리 이후 조용한 조각 수
+  let longestRun = 0;
+  for (const level of levels) {
+    if (level >= threshold) {
+      voiced++;
+      run = run > 0 && gap <= MAX_GAP_FRAMES ? run + gap + 1 : 1;
+      gap = 0;
+      if (run > longestRun) longestRun = run;
+    } else {
+      gap++;
+      if (gap > MAX_GAP_FRAMES) run = 0;
+    }
+  }
+  const voicedRatio = voiced / frameCount;
+  return {
+    speech: voicedRatio >= MIN_VOICED_RATIO && longestRun >= MIN_VOICED_RUN,
+    voicedRatio,
+    longestRun,
+    noiseFloor: floor,
+  };
+}
+
+export function isLikelyHallucination(text) {
+  return text.length < 40 && HALLUCINATION_PATTERNS.some((pattern) => pattern.test(text));
 }
 
 function mergeFloat32(chunks) {
@@ -53,6 +118,7 @@ export class LivePipeline {
     this._stopping = false;
     this._stopResolve = null;
     this._processingStartMs = null;
+    this.noiseFloor = null;
   }
 
   handleWorkerMessage(data) {
@@ -62,7 +128,9 @@ export class LivePipeline {
     }
 
     if (data.type === 'result') {
-      if (data.text) {
+      if (data.text && isLikelyHallucination(data.text)) {
+        console.debug('[stt] 환각으로 보이는 문장 제외:', data.text);
+      } else if (data.text) {
         const endMs = Math.round(this.getElapsed());
         const startMs = this._processingStartMs ?? endMs;
         this.onUtterance({ text: data.text, startMs, endMs });
@@ -90,7 +158,12 @@ export class LivePipeline {
   }
 
   sendChunk(samples, startMs) {
-    if (rms(samples) < SILENCE_RMS_THRESHOLD) {
+    const analysis = analyzeSpeech(samples, this.noiseFloor);
+    this.noiseFloor = analysis.noiseFloor;
+    if (!analysis.speech) {
+      console.debug('[stt] 말소리 없음 - 인식 건너뜀', {
+        voicedRatio: analysis.voicedRatio.toFixed(2), longestRun: analysis.longestRun, noiseFloor: analysis.noiseFloor,
+      });
       if (this._stopping && !this.recognizing) this._finishStop();
       return;
     }
