@@ -14,9 +14,13 @@ export function createStt({ onStatus, onUtterance, onPending, getPageAt, getElap
       onPending(0);
 
       // 주소에 ?stt=small 을 붙이면 더 큰 Whisper 모델 사용 (기본 base)
-      const model = new URLSearchParams(globalThis.location?.search ?? '').get('stt') === 'small' ? 'small' : 'base';
+      // &chunk=초 로 한 번에 인식할 구간 길이를 바꿀 수 있음 (기본 base 6초, small 24초)
+      const params = new URLSearchParams(globalThis.location?.search ?? '');
+      const model = params.get('stt') === 'small' ? 'small' : 'base';
+      const chunk = Number(params.get('chunk'));
       pipeline = new LivePipeline({
         model,
+        chunkSeconds: Number.isFinite(chunk) && chunk > 0 ? chunk : null,
         onStatus,
         onPending,
         getElapsed,

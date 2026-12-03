@@ -1,7 +1,10 @@
 import { RecordingStatus } from './status.js';
 
 const SAMPLE_RATE = 16000;
-const CHUNK_SECONDS = 6; // Whisper는 Vosk처럼 단어 단위 실시간이 아니라 구간 단위로 처리한다
+// Whisper는 Vosk처럼 단어 단위 실시간이 아니라 구간 단위로 처리한다.
+// 몇 초를 넣든 내부적으로 30초 단위로 계산하므로 짧게 자를수록 낭비가 크다(실측 small: 6초 -> 13.6초, 18초 -> 20초 처리).
+// 큰 모델은 구간을 길게 모아 보내야 실시간을 따라간다. 대신 글자가 화면에 늦게 뜬다.
+const DEFAULT_CHUNK_SECONDS = { base: 6, small: 24 };
 const SCRIPT_PROCESSOR_BUFFER_SIZE = 4096;
 
 // 말소리 판별 (무음·잡음 구간에서 Whisper가 문장을 지어내는 환각 방지)
@@ -88,7 +91,8 @@ function mergeFloat32(chunks) {
 }
 
 export class LivePipeline {
-  constructor({ onUtterance, onStatus, onPending, getElapsed, model = 'base' }) {
+  constructor({ onUtterance, onStatus, onPending, getElapsed, model = 'base', chunkSeconds = null }) {
+    this.chunkSeconds = Math.min(28, Math.max(3, chunkSeconds ?? DEFAULT_CHUNK_SECONDS[model] ?? 6));
     this.onUtterance = onUtterance ?? (() => {});
     this.onStatus = onStatus ?? (() => {});
     this.onPending = onPending ?? (() => {});
@@ -209,7 +213,7 @@ export class LivePipeline {
       this.buffer.push(new Float32Array(data));
 
       const totalLength = this.buffer.reduce((sum, b) => sum + b.length, 0);
-      if (totalLength >= SAMPLE_RATE * CHUNK_SECONDS) {
+      if (totalLength >= SAMPLE_RATE * this.chunkSeconds) {
         const merged = mergeFloat32(this.buffer);
         const startMs = this.chunkStartMs;
         this.buffer = [];
