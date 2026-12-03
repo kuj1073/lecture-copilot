@@ -9,25 +9,28 @@ const MODELS = {
 let transcriberPromise = null;
 let loadedInfo = null;
 
-async function createTranscriber(size) {
-  const modelId = MODELS[size] ?? MODELS.base;
+// size: 'auto'(기본) | 'base' | 'small'
+// auto는 그래픽카드 가속이 되면 small(인식 품질 좋음), 안 되면 base(CPU에서 small은 실시간을 못 따라감)
+async function createTranscriber(size = 'auto') {
   // 그래픽카드 가속(WebGPU)을 쓸 수 있으면 먼저 시도하고, 안 되면 CPU(WASM)로 돌린다
   if (self.navigator?.gpu) {
+    const chosen = size === 'auto' ? 'small' : size;
     try {
       const adapter = await self.navigator.gpu.requestAdapter();
       if (adapter) {
-        const transcriber = await pipeline('automatic-speech-recognition', modelId, {
+        const transcriber = await pipeline('automatic-speech-recognition', MODELS[chosen] ?? MODELS.base, {
           device: 'webgpu', dtype: { encoder_model: 'fp32', decoder_model_merged: 'q4' },
         });
-        loadedInfo = { model: modelId, device: 'webgpu' };
+        loadedInfo = { size: chosen, model: MODELS[chosen] ?? MODELS.base, device: 'webgpu' };
         return transcriber;
       }
     } catch (error) {
       console.warn('[whisper-worker] WebGPU 사용 실패, CPU로 전환:', error.message);
     }
   }
-  const transcriber = await pipeline('automatic-speech-recognition', modelId, { dtype: 'q8' });
-  loadedInfo = { model: modelId, device: 'wasm' };
+  const chosen = size === 'auto' ? 'base' : size;
+  const transcriber = await pipeline('automatic-speech-recognition', MODELS[chosen] ?? MODELS.base, { dtype: 'q8' });
+  loadedInfo = { size: chosen, model: MODELS[chosen] ?? MODELS.base, device: 'wasm' };
   return transcriber;
 }
 

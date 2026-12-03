@@ -91,8 +91,10 @@ function mergeFloat32(chunks) {
 }
 
 export class LivePipeline {
-  constructor({ onUtterance, onStatus, onPending, getElapsed, model = 'base', chunkSeconds = null }) {
-    this.chunkSeconds = Math.min(28, Math.max(3, chunkSeconds ?? DEFAULT_CHUNK_SECONDS[model] ?? 6));
+  constructor({ onUtterance, onStatus, onPending, getElapsed, model = 'auto', chunkSeconds = null }) {
+    // 구간 길이는 실제로 켜진 모델이 정해진 뒤(ready) 확정한다 (auto면 기기에 따라 base/small)
+    this.chunkOverride = chunkSeconds;
+    this.chunkSeconds = this.resolveChunk(model);
     this.onUtterance = onUtterance ?? (() => {});
     this.onStatus = onStatus ?? (() => {});
     this.onPending = onPending ?? (() => {});
@@ -125,9 +127,14 @@ export class LivePipeline {
     this.noiseFloor = null;
   }
 
+  resolveChunk(size) {
+    return Math.min(28, Math.max(3, this.chunkOverride ?? DEFAULT_CHUNK_SECONDS[size] ?? 6));
+  }
+
   handleWorkerMessage(data) {
     if (data.type === 'ready') {
-      console.info(`[stt] 음성 인식 모델 준비 완료: ${data.model} (${data.device === 'webgpu' ? '그래픽카드 가속' : 'CPU'})`);
+      this.chunkSeconds = this.resolveChunk(data.size);
+      console.info(`[stt] 음성 인식 모델 준비 완료: ${data.model} (${data.device === 'webgpu' ? '그래픽카드 가속' : 'CPU'}, ${this.chunkSeconds}초 단위)`);
       this._resolveReady();
       return;
     }
