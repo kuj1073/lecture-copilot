@@ -58,7 +58,8 @@ export class LectureRag {
     this.#memoQueue = this.#memoQueue.then(async () => {
       try {
         const evidence = [
-          { id: `u:${utterance.id}`, text: utterance.text.slice(0, 4000), source: utteranceSource(utterance), uncertain: entry.current.uncertain },
+          { id: `u:${utterance.id}`, text: utterance.text.slice(0, 4000), source: utteranceSource(utterance),
+            uncertain: utterance.confidence != null && utterance.confidence < 0.7 },
           ...relatedPageEvidence(pages, utterance),
         ];
         const output = await this.#generate('memo', { currentUtteranceId: utterance.id, evidence }, MEMO_SCHEMA);
