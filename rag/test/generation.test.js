@@ -45,6 +45,20 @@ test('짧은 발화는 AI 정리를 하지 않고, 발화와 거의 안 겹치�
   assert.equal(noise.text, '이 곡은 굉장히 좋아서 잘 할 수 있어요'); assert.equal(noise.generationError, 'memo_not_from_speech');
 });
 
+test('긴 발화(24초 분량)를 짧게 요약한 메모는 받는다', async () => {
+  const longSpeech = '뭐 통계해서 이렇게 이런 정규분포 욕설을 본 적이 있다면은 그러면 이 전체 넓이가 1이다 이라는 거 하잖아요 '
+    + '그 다음에 무한이 들어오거든요 또 이거 해결할 때도 리멘트가 있죠 그래서 무한은 작업할 때는 극한이 항상 관여한다';
+  const rag = session({ generate: async ({ payload }) => {
+    const u = payload.evidence.find((x) => x.source.type === 'utterance');
+    return { kind: 'explain', text: '정규분포 곡선 아래 전체 넓이는 1이며, 무한이 들어오는 작업에는 극한이 항상 관여한다.',
+      citations: [{ id: u.id, quote: '전체 넓이가 1이다' }], uncertain: false, uncertaintyReasons: [] };
+  } });
+  rag.enqueueUtterance(sample({ text: longSpeech }), { receivedAtMs: 30 }); await rag.flush();
+  const memo = rag.getMemos()[0];
+  assert.equal(memo.generationError, undefined); assert.equal(memo.version, 2);
+  assert.match(memo.text, /정규분포/);
+});
+
 test('메모가 깨진 발화 대신 자료만 인용하면 발화를 근거로 붙이고 자료 기준 정리로 표시한다', async () => {
   const rag = session({ generate: async () => ({ kind: 'explain', text: '라운드 로빈의 타임 퀀텀은 50ms이다.',
     citations: [{ id: 'p:1:0', quote: pageText }], uncertain: false, uncertaintyReasons: [] }) });

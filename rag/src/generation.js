@@ -89,7 +89,10 @@ function checkCitation(input, evidence) {
   if (!match || quoteKey(quote).length < 3 || !quoteKey(match.text).includes(quoteKey(quote))) throw new Error('invalid_citation');
   return { id: match.id, quote, source: { ...match.source }, uncertain: match.uncertain };
 }
-// 발화와 메모가 얼마나 겹치는지: 발화의 두 글자 묶음 중 메모에도 나오는 비율 (오타 몇 개를 고쳐도 나머지 말은 겹친다)
+// 발화와 메모가 얼마나 겹치는지 (두 글자 묶음 기준, 오타 몇 개를 고쳐도 나머지 말은 겹친다)
+// - 발화 쪽 비율: 짧은 발화를 고친 메모에서 높게 나옴
+// - 메모 쪽 비율: 긴 발화(small 모델은 24초 분량)를 한두 문장으로 요약한 메모에서 높게 나옴
+// 둘 중 큰 값을 쓴다. 발화와 무관하게 자료를 옮겨 적은 메모("렛츠" -> 정의문)는 양쪽 모두 0에 가깝다.
 const MIN_SPEECH_OVERLAP = 0.2;
 const bigrams = (text) => {
   const s = quoteKey(text).toLowerCase();
@@ -97,9 +100,10 @@ const bigrams = (text) => {
 };
 export function speechOverlap(speechText, memoText) {
   const a = bigrams(speechText);
-  if (!a.size) return 0;
   const b = bigrams(memoText);
-  return [...a].filter((g) => b.has(g)).length / a.size;
+  if (!a.size || !b.size) return 0;
+  const shared = [...a].filter((g) => b.has(g)).length;
+  return Math.max(shared / a.size, shared / b.size);
 }
 
 export function uniqueSources(citations) {
