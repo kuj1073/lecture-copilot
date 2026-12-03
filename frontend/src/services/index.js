@@ -11,7 +11,7 @@ import {
 import { uid, emit, debounce, download } from '../util.js';
 import { makeSnapshot, restoreState, snapshotFromDataApi, toMarkdown, safeFileName } from '../lecture-io.js';
 import * as archive from '../archive.js';
-import { openPdf, extractPdfText } from '../pdf.js';
+import { openPdf, extractPdfText, renderPageImage } from '../pdf.js';
 import { setApiUrl } from './backend.js';
 import { createDataSync } from './data-sync.js';
 import { createMockStt, createMockRag, DEMO_SLIDES } from './mock.js';
@@ -353,6 +353,7 @@ export async function openMaterial(file) {
     if (/^\d+월 \d+일 강의$/.test(store.get().lecture.title)) setLecture({ title: file.name.replace(/\.[^.]+$/, '') });
     setPage(1);
     await syncRagPages();
+    if (ext === 'pdf') recognizeImagePages(lectureId, file).catch((err) => console.warn('이미지 페이지 글자 인식 실패:', err));
   } catch (err) {
     console.error(err);
     setDoc({ loading: null });
@@ -370,6 +371,58 @@ export async function openDemoMaterial() {
   setLecture({ title: '운영체제 5주차 (데모)' });
   setPage(1);
   await syncRagPages();
+}
+
+// ───────────────────────── 이미지 페이지 글자 인식 ─────────────────────────
+// 교재 스캔·수식 캡처처럼 본문이 그림인 PDF는 글자가 제목 정도만 뽑혀서 RAG가 자료로 쓸 수 없다.
+// 글자가 거의 없는 페이지만 그림으로 그려 RAG 서버(Gemini)에 보내 글자를 읽어 오고, 페이지 텍스트에 덧붙인다.
+
+const OCR_MIN_CHARS = 40; // 공백·숫자를 뺀 글자 수가 이보다 적으면 그림 페이지로 본다
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export const needsOcr = (page) => !page.ocr && page.text.replace(/[\s\d]/gu, '').length < OCR_MIN_CHARS;
+
+async function recognizeImagePages(lectureId, file) {
+  if (!isLive() || !file) return;
+  if (store.get().connections.ragProvider !== 'gemini') await checkRag();
+  if (store.get().connections.ragProvider !== 'gemini') return; // Gemini 키가 없으면 건너뛴다
+  const targets = store.get().pages.filter(needsOcr).map((p) => p.page);
+  if (!targets.length) return;
+
+  const { recognizeSlideImage } = await import('../../../rag/client.js');
+  toast(`글자가 그림으로 된 페이지 ${targets.length}개를 읽는 중이에요. 끝나면 메모·질문에 자동으로 반영돼요.`);
+  let done = 0;
+  let failed = 0;
+  for (const page of targets) {
+    if (store.get().lecture.id !== lectureId) return; // 다른 강의로 바뀌면 중단
+    try {
+      const image = await renderPageImage(file, page);
+      let text = '';
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          text = await recognizeSlideImage({ baseUrl: config.ragUrl, token: config.ragToken, image });
+          break;
+        } catch (err) {
+          if (err.status !== 429 || attempt >= 3) throw err; // 무료 등급 분당 한도에 걸리면 기다렸다 다시
+          await sleep(8000 * 2 ** attempt);
+        }
+      }
+      if (store.get().lecture.id !== lectureId) return;
+      store.update({
+        pages: store.get().pages.map((p) => (p.page === page
+          ? { ...p, text: text ? `${p.text}\n${text}`.trim() : p.text, ocr: true } : p)),
+      });
+      done += 1;
+      await syncRagPages(); // 다 끝나길 기다리지 않고 읽은 페이지부터 바로 RAG에 반영
+    } catch (err) {
+      failed += 1;
+      console.warn(`${page}페이지 글자 인식 실패:`, err);
+    }
+  }
+  autosave();
+  toast(failed
+    ? `그림 페이지 ${done}개의 글자를 읽었고 ${failed}개는 실패했어요.`
+    : `그림 페이지 ${done}개의 글자를 읽었어요.`);
 }
 
 async function syncRagPages() {
@@ -420,6 +473,8 @@ export async function openLecture(id, { quiet = false } = {}) {
   archive.rememberLast(id);
   if (snapshot.doc?.hasFile && !file) toast('자료 파일을 찾지 못했습니다. 같은 PDF를 다시 열면 새 강의로 열립니다.', 'error');
   if (!quiet) toast(`"${snapshot.title}" 기록을 열었습니다.`);
+  // 지난번에 글자 인식이 끝나기 전에 닫았으면 남은 페이지만 이어서 읽는다
+  if (file && state.doc.kind === 'pdf') recognizeImagePages(id, file).catch((err) => console.warn('이미지 페이지 글자 인식 실패:', err));
 }
 
 export async function loadLectureFromServer(id) {

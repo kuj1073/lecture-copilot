@@ -36,6 +36,24 @@ export function openPdf(blob) {
   return docs.get(blob);
 }
 
+/** PDF 한 페이지를 JPEG(base64, 머리말 없음)로 그린다. 본문이 그림인 페이지의 글자 인식용 */
+export async function renderPageImage(blob, pageNumber, { maxWidth = 1400, quality = 0.85 } = {}) {
+  const pdf = await openPdf(blob);
+  const page = await pdf.getPage(pageNumber);
+  const base = page.getViewport({ scale: 1 });
+  const viewport = page.getViewport({ scale: Math.min(2.5, maxWidth / base.width) });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.ceil(viewport.width);
+  canvas.height = Math.ceil(viewport.height);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff'; // 투명 배경이 JPEG에서 검게 나오지 않게
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvasContext: ctx, viewport }).promise;
+  const dataUrl = canvas.toDataURL('image/jpeg', quality);
+  canvas.width = 0; canvas.height = 0;
+  return dataUrl.slice(dataUrl.indexOf(',') + 1);
+}
+
 /** PDF에서 페이지별 텍스트 추출 (data 서버가 없을 때 RAG 자료로 사용) */
 export async function extractPdfText(blob) {
   const pdf = await openPdf(blob);
