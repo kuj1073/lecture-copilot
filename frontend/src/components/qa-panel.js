@@ -6,7 +6,7 @@ import { el, formatTime, isNearBottom, emit } from '../util.js';
 import { sourceLabel } from '../lecture-io.js';
 import { ask, retryQuestion } from '../services/index.js';
 
-const EXAMPLES = ['방금 말한 개념이 뭐야?', '앞 페이지 내용과 어떻게 달라?', '교수님이 든 예시를 다시 설명해 줘'];
+const EXAMPLES = ['방금 말한 개념이 뭐야?', '지금까지 배운 거 정리해 줘', '앞 페이지 내용과 어떻게 달라?'];
 
 export function mountQaPanel(root) {
   const list = el('div', { class: 'qa-list', 'aria-live': 'polite' });
@@ -62,8 +62,11 @@ export function mountQaPanel(root) {
 
   function answerBody(item) {
     if (item.statements?.length) {
+      // 강의 근거가 있는 문장은 출처(페이지·발화 시각), AI가 일반 지식으로 보탠 문장은 "일반 지식" 표시
       return el('ul', { class: 'statements' }, item.statements.map((st) =>
-        el('li', {}, el('span', {}, st.text), el('span', { class: 'cites' }, citationList(st.citations)))));
+        el('li', {}, el('span', {}, st.text), st.basis === 'general'
+          ? el('span', { class: 'chip muted', title: '강의자료와 발화에 없는 내용을 AI가 일반 지식으로 보충했습니다' }, '일반 지식')
+          : el('span', { class: 'cites' }, citationList(st.citations)))));
     }
     return el('div', { class: 'answer-text' }, item.answer ?? '');
   }
