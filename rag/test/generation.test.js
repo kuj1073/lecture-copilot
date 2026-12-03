@@ -39,14 +39,35 @@ test('메모가 현재 발화 인용을 생략하면 기본 메모를 보존한�
   assert.equal(rag.getMemos()[0].generationError, 'missing_utterance_citation');
 });
 
-test('모델이 근거 ID 또는 인용문을 지어내면 답변을 채택하지 않는다', async () => {
+test('모델이 근거 ID 또는 인용문을 지어내면 그 인용은 버리고 문장은 일반 지식으로 표시한다', async () => {
   for (const bad of [{ id: 'p:999:0', quote: pageText }, { id: 'p:1:0', quote: '존재하지 않는 인용문입니다.' }]) {
     const rag = session({ generate: async () => ({ insufficient: false,
-      statements: [{ text: '잘못 생성된 답변', citations: [bad] }], differences: [] }) });
+      statements: [{ text: '근거를 지어낸 문장', basis: 'lecture', citations: [bad] }], differences: [] }) });
     const result = await rag.ask('라운드 로빈 타임 퀀텀', { askedAtMs: 40 });
-    assert.equal(result.method, 'extractive'); assert.equal(result.generationError, 'invalid_citation');
-    assert.ok(!result.text.includes('잘못 생성된 답변'));
+    assert.equal(result.method, 'gemini');
+    assert.equal(result.statements[0].basis, 'general'); assert.deepEqual(result.statements[0].citations, []);
+    assert.deepEqual(result.sources, []); assert.match(result.text, /\(일반 지식\) 근거를 지어낸 문장/);
   }
+});
+
+test('질문 답변에는 강의자료 전체와 질문 시점까지의 발화 전체를 넘기고, 강의 근거 문장과 일반 지식 문장을 구분한다', async () => {
+  let captured;
+  const rag = new LectureRag({ lectureId: 'a', pages: [{ page: 1, text: 'FCFS는 도착 순서대로 처리합니다.' }, { page: 2, text: 'SJF는 짧은 작업부터 처리합니다.' }],
+    provider: { generate: async ({ payload }) => {
+      captured = payload;
+      const page = payload.evidence.find((e) => e.id === 'p:1:0');
+      return { insufficient: false, differences: [], statements: [
+        { text: 'FCFS는 도착 순서대로 처리한다.', basis: 'lecture', citations: [{ id: page.id, quote: page.text }] },
+        { text: '운영체제 교재에서는 FCFS를 비선점 방식으로 분류한다.', basis: 'general', citations: [] },
+      ] };
+    } } });
+  rag.addUtterance({ id: 'u1', lectureId: 'a', page: 1, text: '오늘은 스케줄링을 합니다', startMs: 0, endMs: 10, confidence: null }, { receivedAtMs: 10 });
+  rag.addUtterance({ id: 'u2', lectureId: 'a', page: 2, text: '질문 뒤에 나온 말', startMs: 50, endMs: 60, confidence: null }, { receivedAtMs: 60 });
+  const result = await rag.ask('지금까지 배운 거 정리해줘', { askedAtMs: 30, currentPage: 1 });
+  assert.deepEqual(captured.evidence.map((e) => e.id), ['p:1:0', 'p:2:0', 'u:u1']); // 전체 자료 + 질문 시점까지 발화
+  assert.equal(captured.currentPage, 1);
+  assert.deepEqual(result.statements.map((s) => s.basis), ['lecture', 'general']);
+  assert.match(result.text, /\(일반 지식\) 운영체제 교재/);
 });
 
 test('자료와 발화의 차이는 양쪽의 실제 근거를 포함한다', async () => {
@@ -76,14 +97,14 @@ test('후속 질문의 주제를 이전 질문에서 이어받고 방금 질문�
   assert.ok(recent.text.includes('광합성')); assert.ok(!recent.resolvedQuestion.includes('FCFS'));
 });
 
-test('검색어 확장은 현재 강의 안에서 다시 검색하고 출처를 검증한다', async () => {
+test('질문 단어가 자료와 겹치지 않아도 AI에게 바로 묻고 출처를 검증한다', async () => {
   const calls = [];
   const rag = session({ generate: async ({ task, payload }) => {
     calls.push(task);
-    return task === 'rewrite' ? { query: '라운드 로빈 타임 퀀텀' } : answerResponse(payload.evidence);
+    return answerResponse(payload.evidence);
   } });
   const result = await rag.ask('CPU를 돌려쓰는 방식은?', { askedAtMs: 40 });
-  assert.deepEqual(calls, ['rewrite', 'answer']); assert.equal(result.method, 'gemini');
+  assert.deepEqual(calls, ['answer']); assert.equal(result.method, 'gemini');
   assert.ok(result.sources.every((s) => s.page === 1));
 });
 

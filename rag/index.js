@@ -2,8 +2,29 @@ import { generateMemo, utteranceSource } from './src/memo.js';
 import { retrieveEvidence, relatedPageEvidence } from './src/retrieval.js';
 import { nonempty, milliseconds, pageNumber, normalizePages, normalizeUtterance } from './src/validation.js';
 import { resolveQuestion } from './src/text.js';
-import { SYSTEM_INSTRUCTION, ANSWER_SCHEMA, MEMO_SCHEMA, REWRITE_SCHEMA,
+import { SYSTEM_INSTRUCTION, ANSWER_SCHEMA, MEMO_SCHEMA,
   validateMemo, validateAnswer, extractiveAnswer, safeFailure } from './src/generation.js';
+
+const CONTEXT_PAGE_CHARS = 6000;     // 페이지 하나당 최대 글자 수
+const CONTEXT_PAGES_TOTAL = 150000;  // 강의자료 전체 최대 글자 수
+const CONTEXT_SPEECH_TOTAL = 60000;  // 발화 전체 최대 글자 수 (넘으면 오래된 발화부터 뺌)
+
+/** 질문 답변용 문맥: 강의자료 전체(페이지 순) + 질문 시점까지의 발화 전체(시간 순). id 형식은 검색 근거와 같다. */
+function fullContext(snapshot, { askedAtMs }) {
+  let pageBudget = CONTEXT_PAGES_TOTAL;
+  const pages = [...snapshot.pages].sort((a, b) => a.page - b.page).map((p) => {
+    const text = p.text.slice(0, Math.min(CONTEXT_PAGE_CHARS, Math.max(0, pageBudget)));
+    pageBudget -= text.length;
+    return { id: `p:${p.page}:0`, text, source: { type: 'page', page: p.page }, uncertain: false };
+  }).filter((p) => p.text.trim());
+  const speech = snapshot.utterances
+    .filter((u) => u.endMs <= askedAtMs && u.receivedAtMs <= askedAtMs)
+    .sort((a, b) => a.startMs - b.startMs)
+    .map((u) => ({ id: `u:${u.id}`, text: u.text, source: utteranceSource(u), uncertain: u.confidence != null && u.confidence < 0.7 }));
+  let speechTotal = speech.reduce((sum, s) => sum + s.text.length, 0);
+  while (speech.length && speechTotal > CONTEXT_SPEECH_TOTAL) speechTotal -= speech.shift().text.length;
+  return [...pages, ...speech];
+}
 
 /** 강의별 상태. 메모와 QA의 작업 큐를 분리해 답변 생성 중에도 발화를 계속 받는다. */
 export class LectureRag {
@@ -111,33 +132,22 @@ export class LectureRag {
 
   async #answer(settings, snapshot) {
     const history = this.#history.filter((item) => item.askedAtMs <= settings.askedAtMs).slice(-6);
-    let resolvedQuestion = resolveQuestion(settings.question, history);
-    let evidence = retrieveEvidence({ ...snapshot, ...settings, question: resolvedQuestion });
+    const resolvedQuestion = resolveQuestion(settings.question, history);
+    // 키워드 검색 결과: AI가 없거나 실패했을 때의 원문 답변용 + AI에게 "특히 관련 있어 보이는 근거" 힌트
+    const evidence = retrieveEvidence({ ...snapshot, ...settings, question: resolvedQuestion });
     let generationError = null;
-    if (evidence.insufficient && this.#provider) {
-      try {
-        const rewritten = await this.#generate('rewrite', {
-          instruction: '질문을 바꾸거나 답하지 말고 현재 강의에서 검색할 동의어와 용어를 포함한 짧은 query를 작성하라.',
-          question: settings.question, currentPage: settings.currentPage,
-          history: history.map((h) => ({ question: h.question, resolvedQuestion: h.resolvedQuestion })),
-          vocabulary: [...snapshot.pages.filter((p) => Math.abs(p.page - settings.currentPage) <= 1), ...snapshot.pages]
-            .filter((p, index, all) => all.findIndex((x) => x.page === p.page) === index)
-            .slice(0, 6).map((p) => ({ page: p.page, text: p.text.slice(0, 400) })),
-        }, REWRITE_SCHEMA);
-        nonempty(rewritten?.query, 'query', 500);
-        resolvedQuestion = `${resolvedQuestion} ${rewritten.query}`;
-        evidence = retrieveEvidence({ ...snapshot, ...settings, question: resolvedQuestion });
-      } catch (error) { generationError = safeFailure(error); }
-    }
     let answer = extractiveAnswer(evidence.matches);
-    if (this.#provider && !evidence.insufficient) {
+    if (this.#provider) {
+      // AI에게는 골라낸 조각이 아니라 강의자료 전체 + 질문 시점까지의 발화 전체를 넘기고,
+      // 강의 근거로 답하되 부족하면 일반 지식으로 보충하게 한다(일반 지식 문장은 따로 표시됨)
+      const context = fullContext(snapshot, settings);
       try {
         const output = await this.#generate('answer', {
           question: settings.question, resolvedQuestion, askedAtMs: settings.askedAtMs, currentPage: settings.currentPage,
-          history: history.map((h) => ({ question: h.question, text: h.text })), evidence: evidence.matches,
+          history: history.map((h) => ({ question: h.question, text: h.text })),
+          relevantEvidenceIds: evidence.matches.map((m) => m.id), evidence: context,
         }, ANSWER_SCHEMA);
-        answer = validateAnswer(output, evidence.matches);
-        generationError = null;
+        answer = validateAnswer(output, context);
       } catch (error) { generationError = safeFailure(error); }
     }
     const result = {

@@ -1,5 +1,5 @@
 // 서버 전용. 키는 브라우저 코드, 프롬프트, 오류 응답에 포함하지 않는다.
-export function createGeminiProvider({ apiKey, model = 'gemini-3.5-flash-lite', timeoutMs = 20000, fetchImpl = fetch } = {}) {
+export function createGeminiProvider({ apiKey, model = 'gemini-3.5-flash-lite', timeoutMs = 40000, fetchImpl = fetch } = {}) {
   if (typeof apiKey !== 'string' || !apiKey.trim()) throw new Error('GEMINI_API_KEY가 필요합니다.');
   if (!/^[a-zA-Z0-9._-]+$/.test(model)) throw new Error('잘못된 Gemini 모델 이름입니다.');
   return { name: 'gemini', readImage: (input) => readImage({ ...input, apiKey, model, timeoutMs: Math.max(timeoutMs, 45000), fetchImpl }),
