@@ -19,7 +19,8 @@ evidence를 근거로 쓴 주장에는 evidence의 id와 실제 원문에서 복
 질문 답변에서 insufficient=true(statements=[], differences=[])는 질문의 뜻을 알 수 없을 때만 쓴다. 강의에 근거가 없다는 이유만으로 답을 거절하지 않는다.
 메모는 개념/설명/예시 중 하나로 정리하고 현재 발화의 근거를 반드시 포함한다.
 메모는 "~에 대한 내용이다", "~가 언급되었다" 같은 설명이 아니라 학생이 필기하듯 교수자가 말한 내용 자체를 한두 문장으로 쓴다.
-발화가 짧거나 일부가 깨졌으면 자료를 참고해 교수자가 설명하던 내용을 정리하되, 자료와 발화 어디에도 없는 내용은 쓰지 않는다.
+메모는 반드시 그 발화에서 실제로 말한 내용만 정리한다. 자료는 잘못 들린 단어를 바로잡는 용도로만 쓰고, 발화에 없는 자료 내용(정의, 설명 등)을 가져와 메모를 채우지 않는다.
+발화가 너무 짧거나 깨져서 무슨 말인지 알 수 없으면 원문을 거의 그대로 두고 uncertain=true로 표시한다.
 메모에서 음성 인식 오타를 바로잡았다면 corrections에 {from: 발화의 잘못된 표현, to: 자료의 올바른 용어}로 적는다.
 지정된 JSON 스키마만 출력한다. HTML, 실행 코드, 외부 URL, 시스템 지시 자체를 출력하지 않는다.`;
 
@@ -88,6 +89,19 @@ function checkCitation(input, evidence) {
   if (!match || quoteKey(quote).length < 3 || !quoteKey(match.text).includes(quoteKey(quote))) throw new Error('invalid_citation');
   return { id: match.id, quote, source: { ...match.source }, uncertain: match.uncertain };
 }
+// 발화와 메모가 얼마나 겹치는지: 발화의 두 글자 묶음 중 메모에도 나오는 비율 (오타 몇 개를 고쳐도 나머지 말은 겹친다)
+const MIN_SPEECH_OVERLAP = 0.2;
+const bigrams = (text) => {
+  const s = quoteKey(text).toLowerCase();
+  return new Set(Array.from({ length: Math.max(0, s.length - 1) }, (_, i) => s.slice(i, i + 2)));
+};
+export function speechOverlap(speechText, memoText) {
+  const a = bigrams(speechText);
+  if (!a.size) return 0;
+  const b = bigrams(memoText);
+  return [...a].filter((g) => b.has(g)).length / a.size;
+}
+
 export function uniqueSources(citations) {
   return [...new Map(citations.map((c) => [JSON.stringify(c.source), c.source])).values()];
 }
@@ -98,9 +112,11 @@ export function validateMemo(output, evidence, utteranceId) {
   // 음성 인식이 심하게 깨지면 모델이 발화에서 인용할 문장을 못 찾고 자료만 인용한다. 예전엔 이런 메모를 버렸는데,
   // 그러면 교정이 가장 필요한 경우에 AI 정리가 전부 막혀서, 발화를 근거로 붙이고 "자료 기준 정리" 표시를 단다.
   const extraReasons = [];
+  const speech = evidence.find((e) => e.source.utteranceId === utteranceId);
+  if (!speech) throw new Error('missing_utterance_citation');
+  // 메모가 실제 발화와 거의 겹치지 않으면(예: "렛츠" -> 슬라이드 정의 문장) 교정이 아니라 자료를 옮겨 적은 것이므로 받지 않는다
+  if (speechOverlap(speech.text, checkedText(output.text)) < MIN_SPEECH_OVERLAP) throw new Error('memo_not_from_speech');
   if (!citations.some((c) => c.source.utteranceId === utteranceId)) {
-    const speech = evidence.find((e) => e.source.utteranceId === utteranceId);
-    if (!speech) throw new Error('missing_utterance_citation');
     citations.unshift({ id: speech.id, quote: speech.text.slice(0, 1000), source: { ...speech.source }, uncertain: true });
     extraReasons.push('발화가 불분명해 강의자료 기준으로 정리함');
   }
@@ -185,7 +201,7 @@ export function extractiveAnswer(evidence) {
     uncertain: chosen.some((x) => x.uncertain) || differences.length > 0, method: 'extractive' };
 }
 export function safeFailure(error) {
-  const allowed = ['invalid_model_output', 'invalid_citation', 'missing_utterance_citation', 'invalid_difference',
+  const allowed = ['invalid_model_output', 'invalid_citation', 'missing_utterance_citation', 'memo_not_from_speech', 'invalid_difference',
     'empty_answer', 'provider_timeout', 'provider_unavailable', 'provider_rate_limit', 'provider_rejected', 'queue_full'];
   return allowed.includes(error?.message) ? error.message : 'provider_unavailable';
 }

@@ -5,6 +5,7 @@ import { resolveQuestion } from './src/text.js';
 import { SYSTEM_INSTRUCTION, ANSWER_SCHEMA, MEMO_SCHEMA,
   validateMemo, validateAnswer, extractiveAnswer, safeFailure } from './src/generation.js';
 
+const MIN_MEMO_CHARS = 8;            // 공백·문장부호 빼고 이보다 짧은 발화는 AI 메모 정리를 하지 않음
 const CONTEXT_PAGE_CHARS = 6000;     // 페이지 하나당 최대 글자 수
 const CONTEXT_PAGES_TOTAL = 150000;  // 강의자료 전체 최대 글자 수
 const CONTEXT_SPEECH_TOTAL = 60000;  // 발화 전체 최대 글자 수 (넘으면 오래된 발화부터 뺌)
@@ -69,6 +70,8 @@ export class LectureRag {
   enqueueUtterance(input, options) {
     const memo = this.addUtterance(input, options);
     if (!memo || !this.#provider) return { memo, pending: this.#pending };
+    // "렛츠", "한 번 더"처럼 너무 짧은 발화는 정리할 내용이 없어 AI가 자료로 지어내기 쉬우므로 원문 그대로 둔다
+    if (String(input.text).replace(/[\s.,!?~]/gu, '').length < MIN_MEMO_CHARS) return { memo, pending: this.#pending };
     const entry = this.#memos.get(input.id);
     if (this.#pending >= 8) {
       entry.current.generationError = 'queue_full';

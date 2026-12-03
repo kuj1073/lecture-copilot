@@ -31,6 +31,20 @@ test('AI 메모 개선 후 이전 버전과 원문을 보존한다', async () =>
   assert.equal(rag.getUtterances()[0].text, speechText);
 });
 
+test('짧은 발화는 AI 정리를 하지 않고, 발화와 거의 안 겹치는 자료 옮겨 적기 메모는 받지 않는다', async () => {
+  let calls = 0;
+  const copyPage = async () => { calls += 1; return { kind: 'concept', text: '라운드 로빈의 타임 퀀텀은 50ms입니다.',
+    citations: [{ id: 'p:1:0', quote: pageText }], uncertain: false, uncertaintyReasons: [] }; };
+  const rag = session({ generate: copyPage });
+  rag.enqueueUtterance(sample({ id: 'short', text: '렛츠' }), { receivedAtMs: 30 });
+  rag.enqueueUtterance(sample({ id: 'noise', text: '이 곡은 굉장히 좋아서 잘 할 수 있어요' }), { receivedAtMs: 40 });
+  await rag.flush();
+  const [short, noise] = rag.getMemos();
+  assert.equal(calls, 1); // 짧은 발화는 AI 호출 자체를 안 함
+  assert.equal(short.text, '렛츠'); assert.equal(short.version, 1);
+  assert.equal(noise.text, '이 곡은 굉장히 좋아서 잘 할 수 있어요'); assert.equal(noise.generationError, 'memo_not_from_speech');
+});
+
 test('메모가 깨진 발화 대신 자료만 인용하면 발화를 근거로 붙이고 자료 기준 정리로 표시한다', async () => {
   const rag = session({ generate: async () => ({ kind: 'explain', text: '라운드 로빈의 타임 퀀텀은 50ms이다.',
     citations: [{ id: 'p:1:0', quote: pageText }], uncertain: false, uncertaintyReasons: [] }) });
