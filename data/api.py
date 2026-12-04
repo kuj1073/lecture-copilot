@@ -52,8 +52,17 @@ def create_lecture(lecture_id: str):
     if lecture_id in managers:
         raise HTTPException(409, "Lecture already exists")
 
-    managers[lecture_id] = LectureManager(lecture_id)
-    return {"lecture_id": lecture_id, "status": "created"}
+    manager = LectureManager(lecture_id)
+    # 서버를 다시 켠 뒤 같은 강의에 이어서 기록하는 경우: 저장본이 있으면 불러와서 이어 쓴다.
+    # (빈 강의로 새로 만들면 다음 저장 때 기존 기록 파일을 빈 내용으로 덮어쓰게 됨)
+    try:
+        manager.load()
+        status = "restored"
+    except FileNotFoundError:
+        status = "created"
+
+    managers[lecture_id] = manager
+    return {"lecture_id": lecture_id, "status": status}
 
 
 @app.post("/lectures/{lecture_id}/material")
