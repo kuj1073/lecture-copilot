@@ -3,4 +3,5 @@ FROM nginx:alpine
 COPY frontend/ /usr/share/nginx/html/frontend/
 COPY stt/src/ /usr/share/nginx/html/stt/src/
 COPY rag/client.js /usr/share/nginx/html/rag/client.js
+COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
 EXPOSE 80
