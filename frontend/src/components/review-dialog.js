@@ -13,7 +13,10 @@ const ERROR_TEXT = {
   invalid_model_output: 'AI 응답 형식이 맞지 않았어요. 다시 시도하세요.',
 };
 function describeError(err) {
-  if (err instanceof TypeError) return 'RAG 서버에 연결할 수 없어요. 서버가 켜져 있는지 확인하세요.';
+  console.error('복습 노트 실패:', err);
+  // fetch 자체가 실패한 경우만 연결 오류로 본다 (다른 TypeError까지 연결 오류로 보이면 원인을 못 찾음)
+  if (err instanceof TypeError && /fetch|network|load failed/i.test(err.message)) return 'RAG 서버에 연결할 수 없어요. 서버가 켜져 있는지 확인하세요.';
+  if (err instanceof TypeError) return `복습 노트를 만들지 못했어요: ${err.message} (페이지를 Ctrl+Shift+R로 새로고침한 뒤 다시 시도하세요)`;
   return ERROR_TEXT[err.message] ?? `복습 노트를 만들지 못했어요: ${err.message}`;
 }
 

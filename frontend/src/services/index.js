@@ -516,10 +516,17 @@ export async function makeReview() {
   if (isRecordingActive(s)) throw new Error('녹음을 멈춘 뒤에 만들 수 있어요.');
   if (!s.utterances.length) throw new Error('발화 기록이 없어 복습 노트를 만들 수 없어요.');
   const lectureId = s.lecture.id;
-  const client = await ensureRag();
   const questions = s.qa.filter((q) => q.status === 'done' && q.answer)
     .map((q) => ({ question: q.question, answer: q.answer, askedAtMs: q.askedAtMs, page: q.page ?? null }));
-  const result = await client.review({ questions });
+  let result;
+  try {
+    result = await (await ensureRag()).review({ questions });
+  } catch (err) {
+    // RAG 서버를 다시 켜서 서버에 이 강의가 없으면: 세션을 새로 만들어 자료·발화를 다시 넣고 한 번 더 시도
+    if (!/먼저 강의를 생성/.test(err.message)) throw err;
+    closeRag();
+    result = await (await ensureRag()).review({ questions });
+  }
   if (store.get().lecture.id !== lectureId) return null; // 기다리는 동안 다른 강의로 바뀜
   const review = { ...result, createdAt: Date.now() };
   store.update({ review });
