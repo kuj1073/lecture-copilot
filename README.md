@@ -30,4 +30,67 @@ lecture-copilot/
 
 ## 시작하기
 
-(추후 작성 — 개발 환경, 실행 방법)
+### 준비물
+
+- Python 3.10 이상, Node.js 24 이상
+- 크롬 또는 엣지 (그래픽카드 가속(WebGPU)이 되면 더 정확한 음성 인식 모델을 씀)
+- Gemini API 키 (질의응답·메모 생성용, 무료 등급으로 동작)
+- 인터넷 연결 (PDF 뷰어와 음성 인식 모델을 처음 한 번 내려받음)
+
+### 처음 한 번만
+
+```bash
+python -m pip install -r requirements.txt
+```
+
+`rag/.env.example`을 복사해서 `rag/.env`를 만들고 `GEMINI_API_KEY=`에 키를 넣는다. **`.env`는 `.gitignore`에 들어 있으니 절대 커밋하지 않는다.** RAG 서버는 Node 기본 기능만 써서 `npm install`이 필요 없다.
+
+### 실행 (터미널 3개, 모두 저장소 최상위에서)
+
+포트는 **data 8000 · RAG 8010 · 화면 5173** 고정이다(data 서버가 5173만 허용).
+
+```bash
+python -m uvicorn data.api:app --port 8000   # 1) data 서버
+cd rag && npm start                          # 2) RAG 서버 -> http://127.0.0.1:8010/health 에서 provider: gemini 확인
+python -m http.server 5173                   # 3) 화면
+```
+
+브라우저에서 `http://localhost:5173/frontend/` 접속.
+
+| 주소 뒤에 붙이는 옵션 | 뜻 |
+|---|---|
+| `?mode=live` | 실제 모드: 마이크 + 음성 인식 + RAG + data 서버 |
+| `?mode=demo` | 데모 모드: 서버·마이크 없이 가짜 데이터로 화면만 확인 |
+| `&stt=base` / `&stt=small` | 음성 인식 모델 강제 지정. 기본은 자동(그래픽카드 가속 되면 small, 아니면 base) |
+| `&chunk=초` | 음성을 몇 초 단위로 잘라 인식할지 (기본 small 24초, base 6초) |
+
+예: `http://localhost:5173/frontend/?mode=live&stt=base`
+
+### 사용 순서
+
+1. 강의 PDF 열기. 글자가 이미지로만 된 페이지는 자동으로 글자 인식(OCR)을 거친다(진행 중 알림이 뜸).
+2. 녹음 시작 -> 발화가 페이지별로 쌓이고, 발화마다 강의자료와 연결된 메모가 생긴다. 잘못 알아들은 용어는 강의자료 용어로 고쳐서 "음성 인식 교정: A -> B"로 표시된다.
+3. 녹음 중에도 질문 가능. 지금까지의 발화 전체 + 강의자료 전체를 근거로 답하고, 강의에 없는 내용은 "일반 지식"으로 따로 표시한다.
+4. 녹음 중지 -> 기록은 브라우저(IndexedDB)와 `lecture_records/`(data 서버, 커밋 안 됨)에 저장된다. 새로고침하거나 다시 접속해도 이어진다.
+
+### 녹음 파일로 시연하기
+
+마이크 대신 녹음 파일이나 강의 영상 소리를 그대로 넣으려면 가상 오디오 케이블([VB-Audio Virtual Cable](https://vb-audio.com/Cable/), 무료)을 쓴다.
+
+1. 설치 후 재부팅하면 소리 장치에 "CABLE Input"(재생)과 "CABLE Output"(녹음)이 생긴다.
+2. Windows 볼륨 믹서에서 녹음을 재생할 프로그램의 출력을 **CABLE Input**으로 바꾼다.
+3. 크롬 `chrome://settings/content/microphone`에서 마이크를 **CABLE Output**으로 바꾼다. (끝나면 원래 마이크로 되돌리기)
+
+### 테스트
+
+```bash
+cd rag && npm test        # RAG
+cd frontend && npm test   # 화면
+```
+
+### 자주 생기는 문제
+
+- **RAG 서버를 껐다 켰을 때**: RAG는 강의 내용을 메모리에만 들고 있다. 녹음을 멈추고 화면에서 Ctrl+Shift+R(강력 새로고침)을 하면 다시 채워진다.
+- **음성 인식이 느릴 때**: F12 콘솔의 `[stt] X초 음성 -> Y초 처리 (Z배)`에서 배수가 1보다 크면 실시간을 못 따라가는 것이다. 노트북은 충전기를 꽂고 절전 모드를 끄거나, `&stt=base`로 가벼운 모델을 쓴다.
+- **아무 말도 안 했는데 이상한 문장이 생길 때**: 조용한 구간은 걸러내도록 되어 있지만 잡음이 크면 새어 들어올 수 있다. 마이크를 말하는 사람 가까이 두는 게 가장 효과적이다.
+- **짧은 발화에 메모가 안 생길 때**: 8글자 미만 발화는 메모를 만들지 않는다(정상).
