@@ -61,6 +61,7 @@ export function initialState({ mode = 'demo', lecture } = {}) {
     utterances: [],      // 발화 기록
     memos: [],           // 자동 메모 (같은 id는 최신 버전으로 교체, revisions에 이전 버전 보존)
     qa: [],              // 질문·답변
+    review: null,        // 수업 후 복습 노트 (src/review.js 참고), 만들기 전에는 null
   };
 }
 

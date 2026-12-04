@@ -25,6 +25,7 @@ export function makeSnapshot(state, { elapsedMs = state.recording.pausedElapsedM
     memos: state.memos,
     // 답변 대기 중이던 질문은 "중단됨"으로 저장
     qa: state.qa.map((q) => (q.status === 'pending' ? { ...q, status: 'error', error: '페이지를 닫아 답변을 받지 못했습니다.' } : q)),
+    review: state.review ?? null,
   };
 }
 
@@ -58,6 +59,7 @@ export function restoreState(snapshot, { mode, file = null } = {}) {
     utterances: snapshot.utterances ?? [],
     memos: snapshot.memos ?? [],
     qa: snapshot.qa ?? [],
+    review: snapshot.review ?? null,
   };
 }
 

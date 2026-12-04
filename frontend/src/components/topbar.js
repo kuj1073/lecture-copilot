@@ -1,9 +1,10 @@
-// 상단바: 강의 제목(수정 가능), 모드·연결 상태, 새 강의 / 강의 기록 / 내보내기 / 설정
+// 상단바: 강의 제목(수정 가능), 모드·연결 상태, 새 강의 / 강의 기록 / 복습 노트 / 내보내기 / 설정
 
 import { store, isRecordingActive } from '../store.js';
 import { el } from '../util.js';
 import { renameLecture, newLecture, exportMarkdown, retrySync } from '../services/index.js';
 import { openLecturesDialog, openSettingsDialog } from './dialogs.js';
+import { openReviewDialog } from './review-dialog.js';
 
 const CONN_TEXT = {
   stt: { idle: '대기', loading: '모델 준비 중', ready: '동작 중', error: '오류', mock: '데모' },
@@ -20,6 +21,7 @@ export function mountTopbar(root) {
   const connBox = el('button', { class: 'conns', title: '연결 상태 (눌러서 다시 연결 시도)', onClick: retrySync }, conns.stt, conns.rag, conns.data);
   const newBtn = el('button', { class: 'btn', onClick: () => newLecture() }, '새 강의');
   const listBtn = el('button', { class: 'btn', onClick: openLecturesDialog }, '강의 기록');
+  const reviewBtn = el('button', { class: 'btn', onClick: openReviewDialog, title: '수업 후 강의자료·발화·질문을 AI가 주제별로 정리한 복습 노트 (Markdown·PDF 저장)' }, '복습 노트');
   const exportBtn = el('button', { class: 'btn', onClick: exportMarkdown, title: '메모·발화·질문답변을 Markdown 파일로 내려받기' }, '내보내기');
   const settingsBtn = el('button', { class: 'btn icon', onClick: openSettingsDialog, title: '설정', 'aria-label': '설정' }, '⚙');
 
@@ -27,7 +29,7 @@ export function mountTopbar(root) {
     el('h1', { class: 'brand' }, 'lecture-copilot'),
     title, titleInput, modeBadge,
     el('span', { class: 'spacer' }),
-    connBox, newBtn, listBtn, exportBtn, settingsBtn);
+    connBox, newBtn, listBtn, reviewBtn, exportBtn, settingsBtn);
 
   title.addEventListener('click', () => {
     titleInput.value = store.get().lecture.title;
@@ -73,5 +75,6 @@ export function mountTopbar(root) {
     listBtn.disabled = busy;
     newBtn.title = busy ? '녹음 중에는 새 강의를 시작할 수 없습니다' : '지금 강의를 저장하고 새 강의 시작';
     exportBtn.disabled = !(s.utterances.length || s.memos.length || s.qa.length);
+    reviewBtn.disabled = !(s.utterances.length || s.review);
   });
 }

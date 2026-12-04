@@ -10,6 +10,7 @@ import {
 } from '../store.js';
 import { uid, emit, debounce, download } from '../util.js';
 import { makeSnapshot, restoreState, snapshotFromDataApi, toMarkdown, safeFileName } from '../lecture-io.js';
+import { reviewToMarkdown } from '../review.js';
 import * as archive from '../archive.js';
 import { openPdf, extractPdfText, renderPageImage } from '../pdf.js';
 import { setApiUrl } from './backend.js';
@@ -89,7 +90,7 @@ function watchAutosave() {
   store.subscribe((s) => {
     const sig = [s.lecture.id, s.lecture.title, s.doc.kind, s.doc.name, s.doc.currentPage,
       s.utterances.length, s.memos.length, s.qa.length, s.qa.map((q) => q.status).join(''),
-      s.memos.reduce((n, m) => n + (m.version ?? 1), 0), s.recording.status].join('|');
+      s.memos.reduce((n, m) => n + (m.version ?? 1), 0), s.recording.status, s.review?.createdAt ?? ''].join('|');
     if (sig !== prev) { prev = sig; autosave(); }
   });
   window.addEventListener('beforeunload', (e) => {
@@ -504,6 +505,42 @@ export function exportMarkdown() {
   const s = store.get();
   const state = { ...s, recording: { ...s.recording, pausedElapsedMs: elapsedMs(s) } };
   download(`${safeFileName(s.lecture.title)}.md`, toMarkdown(state));
+}
+
+// ───────────────────────── 복습 노트 ─────────────────────────
+// 수업이 끝난 뒤 강의자료 전체 + 발화 전체 + 수업 중 질문(헷갈린 점)을 AI가 주제별로 정리한다.
+// 질문·답변 기록은 브라우저가 보관하고 있으므로 여기서 함께 보낸다.
+
+export async function makeReview() {
+  const s = store.get();
+  if (isRecordingActive(s)) throw new Error('녹음을 멈춘 뒤에 만들 수 있어요.');
+  if (!s.utterances.length) throw new Error('발화 기록이 없어 복습 노트를 만들 수 없어요.');
+  const lectureId = s.lecture.id;
+  const client = await ensureRag();
+  const questions = s.qa.filter((q) => q.status === 'done' && q.answer)
+    .map((q) => ({ question: q.question, answer: q.answer, askedAtMs: q.askedAtMs, page: q.page ?? null }));
+  const result = await client.review({ questions });
+  if (store.get().lecture.id !== lectureId) return null; // 기다리는 동안 다른 강의로 바뀜
+  const review = { ...result, createdAt: Date.now() };
+  store.update({ review });
+  autosave.flush();
+  return review;
+}
+
+/** 복습 노트 머리말에 쓸 강의 정보 */
+export function reviewMeta(s = store.get()) {
+  return {
+    title: s.lecture.title,
+    date: new Date(s.lecture.createdAt).toLocaleDateString('ko-KR', { dateStyle: 'long' }),
+    material: s.doc.name || '',
+    durationMs: elapsedMs(s),
+  };
+}
+
+export function exportReviewMarkdown() {
+  const s = store.get();
+  if (!s.review) return;
+  download(`${safeFileName(s.lecture.title)} 복습 노트.md`, reviewToMarkdown(s.review, reviewMeta(s)));
 }
 
 export async function retrySync() {

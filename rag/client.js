@@ -83,6 +83,12 @@ export function createRagClient({ lectureId, baseUrl = 'http://127.0.0.1:8010', 
       if (failed.size) throw new Error('전송에 실패한 발화가 있습니다.');
       const result = await request(`${root}/flush`, 'POST', {}); deliver(result.memos); return result;
     },
+    /** 수업 후 복습 노트. questions: [{ question, answer, askedAtMs, page }] (브라우저에 보관한 질문·답변) */
+    async review({ questions = [] } = {}) {
+      await queue;
+      if (failed.size) throw new Error('전송에 실패한 발화가 있습니다. retryFailed로 복구한 뒤 다시 시도하세요.');
+      return request(`${root}/review`, 'POST', { questions });
+    },
     async exportState() { await queue; return request(root); },
     async close() {
       closed = true; clearTimeout(timer); await queue; await request(root, 'DELETE');

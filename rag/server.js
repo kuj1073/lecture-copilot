@@ -91,7 +91,7 @@ export function createRagServer({ provider = null, token = '', maxSessions = 32 
         const session = new LectureRag({ lectureId: body.lectureId, pages: body.pages, provider });
         sessions.set(body.lectureId, session); send(201, { lectureId: body.lectureId }); return;
       }
-      const match = /^\/lectures\/([^/]+)(?:\/(material|utterances|questions|memos|flush))?$/.exec(url.pathname);
+      const match = /^\/lectures\/([^/]+)(?:\/(material|utterances|questions|memos|flush|review))?$/.exec(url.pathname);
       if (!match) { send(404, { error: '존재하지 않는 경로입니다.' }); return; }
       const id = decodeURIComponent(match[1]);
       const session = sessions.get(id);
@@ -111,6 +111,8 @@ export function createRagServer({ provider = null, token = '', maxSessions = 32 
         send(202, session.enqueueUtterance(body.utterance, { receivedAtMs: body.receivedAtMs }));
       } else if (action === 'questions') {
         send(200, await session.ask(body.question, { askedAtMs: body.askedAtMs, currentPage: body.currentPage, limit: body.limit }));
+      } else if (action === 'review') {
+        send(200, await session.review({ questions: body.questions }));
       } else if (action === 'flush') {
         await session.flush(); send(200, { memos: session.getMemos(), pending: 0 });
       } else send(404, { error: '존재하지 않는 경로입니다.' });

@@ -2,16 +2,19 @@ import { generateMemo, utteranceSource } from './src/memo.js';
 import { retrieveEvidence, relatedPageEvidence } from './src/retrieval.js';
 import { nonempty, milliseconds, pageNumber, normalizePages, normalizeUtterance } from './src/validation.js';
 import { resolveQuestion } from './src/text.js';
-import { SYSTEM_INSTRUCTION, ANSWER_SCHEMA, MEMO_SCHEMA,
-  validateMemo, validateAnswer, extractiveAnswer, safeFailure } from './src/generation.js';
+import { SYSTEM_INSTRUCTION, ANSWER_SCHEMA, MEMO_SCHEMA, REVIEW_SCHEMA,
+  validateMemo, validateAnswer, validateReview, extractiveAnswer, safeFailure } from './src/generation.js';
 
 const MIN_MEMO_CHARS = 8;            // 공백·문장부호 빼고 이보다 짧은 발화는 AI 메모 정리를 하지 않음
 const CONTEXT_PAGE_CHARS = 6000;     // 페이지 하나당 최대 글자 수
 const CONTEXT_PAGES_TOTAL = 150000;  // 강의자료 전체 최대 글자 수
 const CONTEXT_SPEECH_TOTAL = 60000;  // 발화 전체 최대 글자 수 (넘으면 오래된 발화부터 뺌)
+const REVIEW_MAX_QUESTIONS = 50;      // 복습 노트에 넣을 질문 수 한도
 
-/** 질문 답변용 문맥: 강의자료 전체(페이지 순) + 질문 시점까지의 발화 전체(시간 순). id 형식은 검색 근거와 같다. */
-function fullContext(snapshot, { askedAtMs }) {
+
+/** 질문 답변용 문맥: 강의자료 전체(페이지 순) + 질문 시점까지의 발화 전체(시간 순). id 형식은 검색 근거와 같다.
+ *  askedAtMs가 null이면(복습 노트) 시점 제한 없이 수업 전체 발화를 쓴다. */
+function fullContext(snapshot, { askedAtMs = null }) {
   let pageBudget = CONTEXT_PAGES_TOTAL;
   const pages = [...snapshot.pages].sort((a, b) => a.page - b.page).map((p) => {
     const text = p.text.slice(0, Math.min(CONTEXT_PAGE_CHARS, Math.max(0, pageBudget)));
@@ -19,7 +22,7 @@ function fullContext(snapshot, { askedAtMs }) {
     return { id: `p:${p.page}:0`, text, source: { type: 'page', page: p.page }, uncertain: false };
   }).filter((p) => p.text.trim());
   const speech = snapshot.utterances
-    .filter((u) => u.endMs <= askedAtMs && u.receivedAtMs <= askedAtMs)
+    .filter((u) => askedAtMs === null || (u.endMs <= askedAtMs && u.receivedAtMs <= askedAtMs))
     .sort((a, b) => a.startMs - b.startMs)
     .map((u) => ({ id: `u:${u.id}`, text: u.text, source: utteranceSource(u), uncertain: u.confidence != null && u.confidence < 0.7 }));
   let speechTotal = speech.reduce((sum, s) => sum + s.text.length, 0);
@@ -31,7 +34,7 @@ function fullContext(snapshot, { askedAtMs }) {
 export class LectureRag {
   #lectureId; #pages; #provider; #utterances = new Map(); #memos = new Map(); #history = [];
   #memoQueue = Promise.resolve(); #qaQueue = Promise.resolve(); #pending = 0; #pendingQuestions = 0;
-  #controller = new AbortController();
+  #controller = new AbortController(); #reviewing = false;
 
   constructor({ lectureId, pages = [], provider = null }) {
     this.#lectureId = nonempty(lectureId, 'lectureId', 200);
@@ -128,9 +131,42 @@ export class LectureRag {
     return result;
   }
 
-  async #generate(task, payload, schema) {
+  async #generate(task, payload, schema, options = {}) {
     return this.#provider.generate({ task, system: SYSTEM_INSTRUCTION,
-      payload: { task, lectureId: this.#lectureId, ...payload }, schema, signal: this.#controller.signal });
+      payload: { task, lectureId: this.#lectureId, ...payload }, schema, signal: this.#controller.signal, ...options });
+  }
+
+  /**
+   * 수업 후 복습 노트: 강의자료 전체 + 수업 전체 발화 + 수업 중 질문(헷갈린 점)을 한 번에 정리한다.
+   * questions는 브라우저가 보관한 질문·답변 기록이다(RAG 서버를 다시 켜도 빠지지 않게).
+   */
+  async review({ questions = [] } = {}) {
+    if (this.#controller.signal.aborted) throw new Error('종료된 강의입니다.');
+    if (!this.#provider) throw Object.assign(new Error('복습 노트는 Gemini 키가 설정된 경우에만 만들 수 있습니다.'), { status: 503 });
+    if (!Array.isArray(questions) || questions.length > REVIEW_MAX_QUESTIONS) {
+      throw new TypeError(`questions는 ${REVIEW_MAX_QUESTIONS}개 이하의 배열이어야 합니다.`);
+    }
+    const asked = questions.map((q, i) => ({
+      id: `q:${i + 1}`, question: nonempty(q?.question, 'question', 2000), answer: String(q?.answer ?? '').slice(0, 4000),
+      askedAtMs: Number.isFinite(q?.askedAtMs) ? q.askedAtMs : null, page: Number.isSafeInteger(q?.page) ? q.page : null,
+    }));
+    if (!this.#utterances.size) throw new Error('발화 기록이 없어 복습 노트를 만들 수 없습니다.');
+    if (this.#reviewing) throw Object.assign(new Error('복습 노트를 만드는 중입니다. 잠시 후 다시 시도하세요.'), { status: 409 });
+    this.#reviewing = true;
+    try {
+      await this.#memoQueue; // 남은 메모 정리가 Gemini 호출을 같이 쓰므로 끝난 뒤에 시작
+      const context = fullContext({ pages: this.#pages, utterances: [...this.#utterances.values()] }, {});
+      let output;
+      try {
+        // 정리본은 답변보다 훨씬 길어서 출력 한도와 대기 시간을 늘린다
+        output = await this.#generate('review', { questions: asked, evidence: context }, REVIEW_SCHEMA,
+          { maxOutputTokens: 16384, timeoutMs: 120000 });
+        return { lectureId: this.#lectureId, ...validateReview(output, context, asked) };
+      } catch (error) {
+        const code = safeFailure(error);
+        throw Object.assign(new Error(code), { status: code === 'provider_rate_limit' ? 429 : 502 });
+      }
+    } finally { this.#reviewing = false; }
   }
 
   async #answer(settings, snapshot) {

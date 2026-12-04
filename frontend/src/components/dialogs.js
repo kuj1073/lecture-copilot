@@ -5,7 +5,7 @@ import { el, formatTime, emit } from '../util.js';
 import { loadConfig, saveConfig } from '../config.js';
 import { listLectures, openLecture, removeLecture, loadLectureFromServer } from '../services/index.js';
 
-function makeDialog(titleText) {
+export function makeDialog(titleText) {
   const body = el('div', { class: 'dialog-body' });
   const dialog = el('dialog', { class: 'dialog', 'aria-label': titleText },
     el('div', { class: 'dialog-head' },

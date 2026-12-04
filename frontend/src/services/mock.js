@@ -113,6 +113,31 @@ export function createMockRag({ lectureId, onMemo = () => {} }) {
         insufficient: false, uncertain: false, method: 'demo', question,
       };
     },
+    async review({ questions = [] } = {}) {
+      await sleep(1500);
+      if (!utterances.length) throw new Error('발화 기록이 없어 복습 노트를 만들 수 없습니다.');
+      const byPage = new Map();
+      for (const u of utterances) byPage.set(u.page ?? 0, [...(byPage.get(u.page ?? 0) ?? []), u]);
+      const source = (u) => ({ type: 'utterance', utteranceId: u.id, page: u.page, startMs: u.startMs, endMs: u.endMs });
+      const placed = new Set();
+      const sections = [...byPage.entries()].map(([page, list]) => ({
+        title: `[데모] ${pages.find((p) => p.page === page)?.text.split('\n')[0] ?? '정리'}`,
+        pages: page ? [page] : [],
+        points: list.slice(0, 4).map((u) => ({ text: u.text, kind: classify(u.text), basis: 'lecture',
+          citations: [{ id: `u:${u.id}`, quote: u.text, source: source(u) }] })),
+        confusions: questions.map((q, i) => ({ ...q, i })).filter((q) => q.page === page).map((q) => {
+          placed.add(q.i);
+          return { questionId: `q:${q.i + 1}`, question: q.question, askedAtMs: q.askedAtMs, page: q.page,
+            summary: '[데모] 수업 중에 질문한 부분', explanation: q.answer, basis: 'general', citations: [] };
+        }),
+      }));
+      return {
+        lectureId, method: 'demo', uncertain: false, sections,
+        overview: '[데모] 실제 모드에서는 강의자료 전체와 수업 발화 전체, 수업 중 질문을 AI가 주제별로 정리합니다.',
+        checklist: ['[데모] 오늘 배운 핵심 개념을 자료 없이 설명할 수 있는가?'],
+        unplacedQuestions: questions.filter((q, i) => !placed.has(i)).map((q, i) => ({ questionId: `q:x${i}`, ...q })),
+      };
+    },
     async flush() {},
     async retryFailed() {},
     async exportState() { return { lectureId, utterances }; },
