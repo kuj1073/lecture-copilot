@@ -25,27 +25,41 @@ lecture-copilot/
 ├── stt/        # 음성 인식 파이프라인
 ├── data/       # 자료 파싱, 발화-메모-페이지 연결, 저장
 ├── rag/        # 메모 생성 + 질의응답(RAG)
-└── docs/       # 기능 정의서, 회의록 등 문서
+├── docs/       # 기능 정의서, 회의록 등 문서
+├── docker/     # 서버별 Dockerfile (data, rag, frontend)
+└── docker-compose.yml  # 서버 3개 한 번에 실행
 ```
 
 ## 시작하기
 
 ### 준비물
 
-- Python 3.10 이상, Node.js 24 이상
+- Docker로 실행하면 Docker만, 직접 실행하면 Python 3.10 이상 + Node.js 24 이상
 - 크롬 또는 엣지 (그래픽카드 가속(WebGPU)이 되면 더 정확한 음성 인식 모델을 씀)
 - Gemini API 키 (질의응답·메모 생성용, 무료 등급으로 동작)
 - 인터넷 연결 (PDF 뷰어와 음성 인식 모델을 처음 한 번 내려받음)
 
-### 처음 한 번만
+### Gemini 키 넣기 (공통)
+
+`rag/.env.example`을 복사해서 `rag/.env`를 만들고 `GEMINI_API_KEY=`에 키를 넣는다. **`.env`는 `.gitignore`·`.dockerignore`에 들어 있으니 절대 커밋하지 않는다.** 키가 없으면 RAG는 원문 기반 모드(AI 정리 없이 발화 원문 위주)로 동작한다.
+
+### 실행 방법 1: Docker (권장)
+
+Docker(Compose 포함)만 있으면 된다. 저장소 최상위에서:
 
 ```bash
-python -m pip install -r requirements.txt
+docker compose up --build      # 처음 또는 코드를 바꾼 뒤
+docker compose up -d           # 이후에는 백그라운드로 실행
+docker compose down            # 끄기
 ```
 
-`rag/.env.example`을 복사해서 `rag/.env`를 만들고 `GEMINI_API_KEY=`에 키를 넣는다. **`.env`는 `.gitignore`에 들어 있으니 절대 커밋하지 않는다.** RAG 서버는 Node 기본 기능만 써서 `npm install`이 필요 없다.
+data(8000)·RAG(8010)·화면(5173) 컨테이너 3개가 한 번에 뜬다. 브라우저에서 `http://localhost:5173/frontend/` 접속. 강의 기록은 `lecture_records/` 폴더에 그대로 남는다. 포트는 이 PC(127.0.0.1)에만 열린다.
 
-### 실행 (터미널 3개, 모두 저장소 최상위에서)
+음성 인식은 서버가 아니라 **브라우저 안에서** 돌아가므로(마이크·그래픽카드 사용) Docker 안에 들어가지 않는다.
+
+### 실행 방법 2: 직접 실행 (터미널 3개, 모두 저장소 최상위에서)
+
+처음 한 번 `python -m pip install -r requirements.txt`. RAG 서버는 Node 기본 기능만 써서 `npm install`이 필요 없다.
 
 포트는 **data 8000 · RAG 8010 · 화면 5173** 고정이다(data 서버가 5173만 허용).
 

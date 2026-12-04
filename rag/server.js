@@ -131,7 +131,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const provider = process.env.GEMINI_API_KEY?.trim()
     ? createGeminiProvider({ apiKey: process.env.GEMINI_API_KEY, model: process.env.GEMINI_MODEL || undefined }) : null;
   const server = createRagServer({ provider, token: process.env.RAG_API_TOKEN || '' });
-  server.listen(port, '127.0.0.1', () => {
+  // 기본은 이 PC에서만 접속 가능. Docker 컨테이너 안에서는 RAG_HOST=0.0.0.0으로 띄우고, 바깥 노출은 compose에서 127.0.0.1로 제한
+  const host = process.env.RAG_HOST || '127.0.0.1';
+  server.listen(port, host, () => {
     console.log(`RAG server: http://127.0.0.1:${port}/demo (${provider ? 'Gemini' : '원문 기반 모드'})`);
   });
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { server.close(); server.closeAllConnections(); });
